@@ -196,7 +196,12 @@ const localDbPlugin = () => ({
         try {
           const dataPath = path.resolve(__dirname, 'src/data.json');
           const content = fs.readFileSync(dataPath, 'utf-8');
-          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache',
+            'Expires': '0'
+          });
           res.end(content);
         } catch (error) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -330,7 +335,18 @@ const localDbPlugin = () => ({
                 if (item.google_meet_link !== undefined) item.googleMeetLink = item.google_meet_link;
                 if (item.googleMeetLink !== undefined) item.google_meet_link = item.googleMeetLink;
               }
-              data[type].push(item);
+              if (type === 'blog') {
+                if (!item.date && item.published_at) {
+                  try {
+                    item.date = new Date(item.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+                  } catch {
+                    item.date = String(item.published_at);
+                  }
+                }
+                data.blog.unshift(item);
+              } else {
+                data[type].push(item);
+              }
               fs.writeFileSync(dataPath, JSON.stringify(data, null, 2), 'utf-8');
 
               if (type === 'sessions' && item.isUpcoming && item.notifyMembers !== false) {
@@ -358,6 +374,13 @@ const localDbPlugin = () => ({
                   payload.isUpcoming = payload.status === 'upcoming';
                   if (payload.google_meet_link !== undefined) payload.googleMeetLink = payload.google_meet_link;
                   if (payload.googleMeetLink !== undefined) payload.google_meet_link = payload.googleMeetLink;
+                }
+                if (type === 'blog' && payload.published_at) {
+                  try {
+                    payload.date = new Date(payload.published_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+                  } catch {
+                    payload.date = String(payload.published_at);
+                  }
                 }
                 data[type] = data[type].map(t => t.id === payload.id ? { ...t, ...payload } : t);
               }

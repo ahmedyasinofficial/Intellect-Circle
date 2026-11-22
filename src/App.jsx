@@ -56,9 +56,18 @@ function App() {
     fetchLatestData();
   }, []);
 
-  // 3. Routing State (HTML5 History API-based)
+  // Helper to support both HTML5 pathname and hash routing
+  const getEffectivePath = () => {
+    const hash = window.location.hash;
+    if (hash && hash.startsWith('#/')) {
+      return hash.substring(1);
+    }
+    return window.location.pathname;
+  };
+
+  // 3. Routing State (HTML5 History API + Hash support)
   const [currentPage, setCurrentPage] = useState(() => {
-    const path = window.location.pathname;
+    const path = getEffectivePath();
     if (path === '/about') return 'about';
     if (path === '/sessions') return 'sessions';
     if (path === '/team' || path === '/hierarchy') return 'team';
@@ -72,7 +81,7 @@ function App() {
   });
 
   const [verifyCertId, setVerifyCertId] = useState(() => {
-    const path = window.location.pathname;
+    const path = getEffectivePath();
     if (path.startsWith('/verify/')) return path.substring(8);
     if (path === '/verify') {
       const searchParams = new URLSearchParams(window.location.search);
@@ -82,7 +91,7 @@ function App() {
   });
 
   const [blogPostId, setBlogPostId] = useState(() => {
-    const path = window.location.pathname;
+    const path = getEffectivePath();
     if (path.startsWith('/blog/')) return path.substring(6);
     return '';
   });
@@ -129,10 +138,10 @@ function App() {
     window.scrollTo(0, 0);
   }, [currentPage, blogPostId, verifyCertId]);
 
-  // Listen for history popstate events (back/forward navigation)
+  // Listen for history popstate and hashchange events (back/forward navigation)
   useEffect(() => {
-    const handlePopState = () => {
-      const path = window.location.pathname;
+    const handleNavigationChange = () => {
+      const path = getEffectivePath();
       if (path === '/about') setCurrentPage('about');
       else if (path === '/sessions') setCurrentPage('sessions');
       else if (path === '/team' || path === '/hierarchy') setCurrentPage('team');
@@ -159,16 +168,24 @@ function App() {
       window.scrollTo(0, 0);
     };
 
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('popstate', handleNavigationChange);
+    window.addEventListener('hashchange', handleNavigationChange);
+    return () => {
+      window.removeEventListener('popstate', handleNavigationChange);
+      window.removeEventListener('hashchange', handleNavigationChange);
+    };
   }, []);
 
   // Ensure invalid paths redirect to home in history
   useEffect(() => {
-    const path = window.location.pathname;
+    const path = getEffectivePath();
     const validPaths = ['/', '/about', '/sessions', '/team', '/hierarchy', '/apply', '/contact', '/assistant', '/ai', '/admin', '/verify', '/blog'];
     if (!validPaths.includes(path) && !path.startsWith('/verify/') && !path.startsWith('/blog/')) {
-      window.history.replaceState(null, '', '/');
+      if (window.location.hash && window.location.hash.startsWith('#/')) {
+        window.location.hash = '#/';
+      } else {
+        window.history.replaceState(null, '', '/');
+      }
     }
   }, []);
 
@@ -279,6 +296,9 @@ function App() {
   const refreshData = (freshData) => {
     if (freshData) {
       setData(freshData);
+      try {
+        localStorage.setItem('ic_website_data', JSON.stringify(freshData));
+      } catch {}
     }
   };
 
@@ -411,7 +431,9 @@ function App() {
       path = `/${page}`;
     }
     
-    if (window.location.pathname !== path) {
+    if (window.location.hash && window.location.hash.startsWith('#/')) {
+      window.location.hash = `#${path}`;
+    } else if (window.location.pathname !== path) {
       window.history.pushState(null, '', path);
     }
     

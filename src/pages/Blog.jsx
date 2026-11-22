@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import '../components/RichTextEditor.css';
 
 // ─── Safe Date Formatter ──────────────────────────────────────────────────────
 function formatDate(dateVal) {
@@ -12,46 +13,72 @@ function formatDate(dateVal) {
   }
 }
 
-// ─── Markdown-to-JSX renderer ────────────────────────────────────────────────
+// ─── Strip HTML Tags for Gemini AI / Search ───────────────────────────────────
+function stripHtml(html) {
+  if (!html) return '';
+  return String(html)
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// ─── Legacy Markdown-to-HTML fallback converter ──────────────────────────────
+function convertLegacyMarkdownToHtml(text) {
+  if (!text) return '';
+  // If it already contains HTML tags, return as-is
+  if (/<(p|h[1-6]|div|ul|ol|table|blockquote|pre|code|strong|em|img|a|figure|iframe|hr)\b/i.test(text)) {
+    return text;
+  }
+
+  const blocks = text.split(/\n\s*\n/);
+  return blocks.map(block => {
+    const trimmed = block.trim();
+    if (!trimmed) return '';
+
+    if (trimmed.startsWith('#### ')) return `<h4>${trimmed.slice(5)}</h4>`;
+    if (trimmed.startsWith('### ')) return `<h3>${trimmed.slice(4)}</h3>`;
+    if (trimmed.startsWith('## ')) return `<h2>${trimmed.slice(3)}</h2>`;
+    if (trimmed.startsWith('# ')) return `<h1>${trimmed.slice(2)}</h1>`;
+    if (trimmed.startsWith('> ')) return `<blockquote><p>${trimmed.slice(2)}</p></blockquote>`;
+    if (/^(\d+\. |[*-] )/.test(trimmed)) {
+      const isOrdered = /^\d+\. /.test(trimmed);
+      const items = trimmed.split('\n').filter(Boolean);
+      const tag = isOrdered ? 'ol' : 'ul';
+      const lis = items.map(line => {
+        const clean = line.replace(/^(\d+\. |[*-] )/, '');
+        const formatted = clean.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                               .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                               .replace(/`([^`]+)`/g, '<code>$1</code>');
+        return `<li>${formatted}</li>`;
+      }).join('');
+      return `<${tag}>${lis}</${tag}>`;
+    }
+
+    const formatted = trimmed.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                             .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                             .replace(/`([^`]+)`/g, '<code>$1</code>');
+    return `<p>${formatted.replace(/\n/g, '<br/>')}</p>`;
+  }).join('');
+}
+
+// ─── Rich Content Renderer ───────────────────────────────────────────────────
 function renderContent(text) {
   if (!text) return null;
   const contentStr = typeof text === 'string' ? text : String(text);
+  const formattedHtml = convertLegacyMarkdownToHtml(contentStr);
 
-  try {
-    return contentStr.split('\n\n').map((block, i) => {
-      if (!block) return null;
-      if (block.startsWith('### '))
-        return <h3 key={i} style={{ fontSize: '1.25rem', margin: '1.5rem 0 0.5rem', color: 'var(--primary-dark)' }}>{block.slice(4)}</h3>;
-      if (block.startsWith('## '))
-        return <h2 key={i} style={{ fontSize: '1.5rem', margin: '2rem 0 0.75rem', color: 'var(--primary-dark)', fontFamily: 'var(--font-serif)' }}>{block.slice(3)}</h2>;
-      if (block.startsWith('# '))
-        return <h1 key={i} style={{ fontSize: '1.75rem', margin: '2rem 0 0.75rem', color: 'var(--primary-dark)', fontFamily: 'var(--font-serif)' }}>{block.slice(2)}</h1>;
-      if (/^(\d+\. |[*\-] )/.test(block)) {
-        const items = block.split('\n').filter(Boolean);
-        return (
-          <ul key={i} style={{ paddingLeft: '1.5rem', margin: '1rem 0', lineHeight: '1.9' }}>
-            {items.map((item, j) => {
-              const clean = item.replace(/^(\d+\. |[*\-] )/, '');
-              const parts = clean.split('**');
-              return (
-                <li key={j}>
-                  {parts.map((p, k) => k % 2 === 1 ? <strong key={k}>{p}</strong> : p)}
-                </li>
-              );
-            })}
-          </ul>
-        );
-      }
-      const parts = block.split('**');
-      return (
-        <p key={i} style={{ lineHeight: '1.9', margin: '0 0 1.1rem' }}>
-          {parts.map((p, k) => k % 2 === 1 ? <strong key={k}>{p}</strong> : p)}
-        </p>
-      );
-    });
-  } catch (err) {
-    return <p style={{ lineHeight: '1.9', margin: '0 0 1.1rem' }}>{contentStr}</p>;
-  }
+  return (
+    <div
+      className="blog-rich-content"
+      dangerouslySetInnerHTML={{ __html: formattedHtml }}
+    />
+  );
 }
 
 // ─── Gemini Q&A Component ─────────────────────────────────────────────────────
@@ -265,6 +292,32 @@ function GeminiAssistant({ articleTitle, articleContent }) {
 
 // ─── Article Detail View ──────────────────────────────────────────────────────
 function ArticleView({ blog, navigateTo }) {
+  // Handle Code Copy Buttons across all rendered code blocks
+  useEffect(() => {
+    const handleCopy = (e) => {
+      const btn = e.target.closest('.blog-code-copy-btn');
+      if (!btn) return;
+      const container = btn.closest('.blog-code-container');
+      if (!container) return;
+      const codeEl = container.querySelector('code');
+      if (!codeEl) return;
+
+      navigator.clipboard.writeText(codeEl.innerText).then(() => {
+        const oldText = btn.innerText;
+        btn.innerText = '✓ Copied!';
+        setTimeout(() => {
+          btn.innerText = oldText;
+        }, 2000);
+      }).catch(() => {
+        btn.innerText = 'Copied!';
+        setTimeout(() => { btn.innerText = 'Copy'; }, 2000);
+      });
+    };
+
+    document.addEventListener('click', handleCopy);
+    return () => document.removeEventListener('click', handleCopy);
+  }, []);
+
   if (!blog) return null;
 
   const title = blog.title || 'Untitled Article';
@@ -342,7 +395,7 @@ function ArticleView({ blog, navigateTo }) {
         {/* Gemini AI Assistant */}
         <GeminiAssistant
           articleTitle={title}
-          articleContent={`${excerpt}\n\n${typeof content === 'string' ? content : ''}`}
+          articleContent={`${excerpt}\n\n${stripHtml(content)}`}
         />
       </div>
     </div>

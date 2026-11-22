@@ -3,6 +3,7 @@ import logoImage from '../assets/logo.png';
 import { supabase, isSupabaseConfigured } from '../supabase';
 import { exportToCSV, exportToExcel } from '../utils/exportData';
 import MediaLibrary from '../components/MediaLibrary';
+import RichTextEditor from '../components/RichTextEditor';
 import { 
   OverviewIcon, CopyIcon, StatsIcon, CalendarIcon, BlogIcon, 
   TeamIcon, SubsIcon, MediaIcon, SEOIcon, LogsIcon, 
@@ -2259,10 +2260,20 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
 
   const startEditBlog = (b) => {
     setEditingBlog(b);
+    let pubDate = '';
+    if (b.published_at) {
+      pubDate = b.published_at.substring(0, 10);
+    } else if (b.publishedAt) {
+      try { pubDate = new Date(b.publishedAt).toISOString().substring(0, 10); } catch { pubDate = ''; }
+    } else if (b.date) {
+      try { pubDate = new Date(b.date).toISOString().substring(0, 10); } catch { pubDate = ''; }
+    }
+    if (!pubDate) pubDate = new Date().toISOString().substring(0, 10);
+
     setBlogForm({
-      title: b.title,
-      published_at: b.publishedAt ? new Date(b.publishedAt).toISOString().substring(0, 10) : new Date().toISOString().substring(0, 10),
-      author: b.author,
+      title: b.title || '',
+      published_at: pubDate,
+      author: b.author || '',
       excerpt: b.excerpt || '',
       content: b.content || '',
       cover_image: b.cover_image || b.coverImage || ''
@@ -2280,9 +2291,25 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     const isNew = editingBlog ? editingBlog.isNew : true;
     const url = '/api/content?type=blog';
     const method = isNew ? 'POST' : 'PUT';
+
+    let formattedDate = '';
+    try {
+      const dt = new Date(blogForm.published_at || Date.now());
+      formattedDate = !isNaN(dt.getTime())
+        ? dt.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+        : String(blogForm.published_at);
+    } catch {
+      formattedDate = String(blogForm.published_at);
+    }
+
+    const payload = {
+      ...blogForm,
+      date: formattedDate
+    };
+
     const body = isNew
-      ? { ...blogForm }
-      : { id: editingBlog.id, ...blogForm };
+      ? payload
+      : { id: editingBlog.id, ...payload };
 
     try {
       const res = await fetch(url, {
@@ -2295,9 +2322,27 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       });
 
       if (res.ok) {
+        const resJson = await res.json().catch(() => ({}));
+        const savedItem = resJson.data || (isNew ? { id: `blog-${Date.now()}`, ...body } : body);
+
+        // Immediate UI state and localStorage update
+        const currentBlogs = Array.isArray(data.blog) ? data.blog : [];
+        let updatedBlogs;
+        if (isNew) {
+          updatedBlogs = [savedItem, ...currentBlogs.filter(b => b.id !== savedItem.id)];
+        } else {
+          updatedBlogs = currentBlogs.map(b => b.id === savedItem.id ? { ...b, ...savedItem } : b);
+        }
+
+        const updatedData = { ...data, blog: updatedBlogs };
+        if (saveDatabase) {
+          saveDatabase(updatedData);
+        }
+
         triggerNotification(isNew ? 'Added blog recap article.' : 'Updated blog recap article.', 'success');
         setEditingBlog(null);
         setBlogSubTab('list');
+        setBlogPage(1);
         fetchSubmissionsAndLogs();
       } else {
         const errData = await res.json().catch(() => ({}));
@@ -2322,6 +2367,12 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       });
 
       if (res.ok) {
+        const currentBlogs = Array.isArray(data.blog) ? data.blog : [];
+        const updatedBlogs = currentBlogs.filter(b => b.id !== id);
+        const updatedData = { ...data, blog: updatedBlogs };
+        if (saveDatabase) {
+          saveDatabase(updatedData);
+        }
         triggerNotification('Deleted blog recap successfully.');
         fetchSubmissionsAndLogs();
       }
@@ -2430,11 +2481,19 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
 
   const totalSessionPages = Math.ceil(filteredSessions.length / itemsPerPage);
 
-  // Filtered blog records
-  const filteredBlogs = blog.filter(b => 
-    b.title.toLowerCase().includes(blogSearch.toLowerCase()) || 
-    b.author.toLowerCase().includes(blogSearch.toLowerCase())
-  );
+  // Filtered blog records (sorted newest first with safe property lookups)
+  const sortedBlogs = [...blog].sort((a, b) => {
+    const timeA = new Date(a?.published_at || a?.publishedAt || a?.date || 0).getTime() || 0;
+    const timeB = new Date(b?.published_at || b?.publishedAt || b?.date || 0).getTime() || 0;
+    return timeB - timeA;
+  });
+  const filteredBlogs = sortedBlogs.filter(b => {
+    if (!b) return false;
+    const q = (blogSearch || '').toLowerCase();
+    const title = (b.title || '').toLowerCase();
+    const author = (b.author || '').toLowerCase();
+    return title.includes(q) || author.includes(q);
+  });
   const paginatedBlogs = filteredBlogs.slice((blogPage - 1) * itemsPerPage, blogPage * itemsPerPage);
   const totalBlogPages = Math.ceil(filteredBlogs.length / itemsPerPage);
 
@@ -5141,14 +5200,24 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                         />
                       </div>
                       <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-                        <label className="form-label">Full Article Content *</label>
-                        <textarea
-                          className="form-input"
-                          rows="6"
-                          required
-                          placeholder="Full markdown or plain text article..."
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                          <label className="form-label" style={{ margin: 0 }}>Full Article Content *</label>
+                          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                            Word features + code blocks, callouts, tables &amp; media
+                          </span>
+                        </div>
+                        <RichTextEditor
                           value={blogForm.content}
-                          onChange={(e) => setBlogForm({ ...blogForm, content: e.target.value })}
+                          onChange={(content) => setBlogForm(prev => ({ ...prev, content }))}
+                          triggerMediaPicker={triggerMediaPicker}
+                          placeholder="Write your article here with rich headings, paragraph spacing, code blocks, tables, images, and formatting..."
+                          articleMetadata={{
+                            title: blogForm.title,
+                            author: blogForm.author,
+                            published_at: blogForm.published_at,
+                            cover_image: blogForm.cover_image,
+                            excerpt: blogForm.excerpt
+                          }}
                         />
                       </div>
                     </div>
