@@ -1,4 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
+import { canAccess, getAuthenticatedUser, getServiceClient } from '../lib/_auth-middleware.js';
+import { isUpcomingSession, scheduledSessionTime, sessionDisplayDate } from '../lib/sessions.js';
 import nodemailer from 'nodemailer';
 import { generateSessionRegistrationConfirmedEmail, sendEmail as sendServiceEmail, processScheduledSessionEmails } from '../lib/email-service.js';
 
@@ -222,7 +223,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version');
+  res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -237,14 +238,15 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Invalid or missing action parameter.' });
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-
-  if (!supabaseUrl || !supabaseKey) {
-    return res.status(200).json({ success: true, message: 'Submission action mocked successfully' });
+  if (action === 'delete-submission') {
+    const user = await getAuthenticatedUser(req).catch(() => null);
+    if (!canAccess(user, 'subs')) return res.status(user ? 403 : 401).json({ error: 'Permission required.' });
   }
 
-  const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabase = getServiceClient();
+  if (!supabase) return res.status(503).json({ error: 'Submissions are temporarily unavailable.' });
 
   // Run lazy email check/processor in background
   processPendingWelcomeEmails(supabase).catch(console.error);
@@ -329,150 +331,58 @@ export default async function handler(req, res) {
     }
 
     if (action === 'register-session') {
-      const { name, email, phone, mobileNumber, sessionId, sessionTitle, presenter, date, time, format, meetLink, photo } = req.body || {};
-      const actualPhone = phone || mobileNumber || '';
-      if (!name || !email || !actualPhone) {
-        return res.status(400).json({ error: 'Name, email, and phone number are required.' });
+      const body = req.body || {};
+      const { sessionId } = body;
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const phone = body.phone || body.mobileNumber || '';
+      if (!name || name.length > 150 || email.length > 254 ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+          typeof phone !== 'string' || !phone.trim() || phone.length > 40 ||
+          typeof sessionId !== 'string' || !sessionId) {
+        return res.status(400).json({ error: 'A valid name, email, phone number and session are required.' });
       }
 
-      // If photo, meetLink or other details are missing from payload, attempt to look up session from Supabase
-      let sessionPhoto = photo || '';
-      let sessionMeetLink = meetLink || '';
-      let sessionPresenter = presenter || '';
-      let sessionDate = date || '';
-      let sessionTime = time || '';
-      let sessionFormat = format || '';
-      let actualTitle = sessionTitle || '';
-
-      if (sessionId || sessionTitle) {
-        try {
-          let sQuery = supabase.from('sessions').select('*');
-          if (sessionId) {
-            sQuery = sQuery.eq('id', sessionId);
-          } else {
-            sQuery = sQuery.ilike('title', sessionTitle);
-          }
-          const { data: sData } = await sQuery.maybeSingle();
-          if (sData) {
-            if (!sessionPhoto && sData.photo) sessionPhoto = sData.photo;
-            if (!sessionMeetLink && (sData.google_meet_link || sData.meet_link)) sessionMeetLink = sData.google_meet_link || sData.meet_link;
-            if (!sessionPresenter && sData.presenter) sessionPresenter = sData.presenter;
-            if (!actualTitle && sData.title) actualTitle = sData.title;
-            if (!sessionFormat && sData.format) sessionFormat = sData.format;
-            if (!sessionTime && sData.time) sessionTime = sData.time;
-            if (!sessionDate && sData.scheduled_at) {
-              try {
-                sessionDate = new Date(sData.scheduled_at).toLocaleDateString('en-US', {
-                  weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-                });
-              } catch {}
-            }
-          }
-        } catch (sErr) {
-          console.warn('[Session Lookup Warning in register-session]:', sErr.message);
-        }
+      const { data: session, error: lookupError } = await supabase.from('sessions')
+        .select('id,title,status,scheduled_at,time,format,presenter,photo,google_meet_link')
+        .eq('id', sessionId).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!session || !isUpcomingSession({ ...session, status: session.status || 'upcoming' })) {
+        return res.status(409).json({ error: 'Registration for this session is closed.' });
       }
 
-      // Insert session registration row
-      const insertPayload = {
-        type: 'session_registration',
-        name,
-        email,
-        mobile_number: actualPhone,
-        session_id: sessionId || null,
-        session_title: actualTitle || sessionTitle || null,
-        message: `Registered for session: ${actualTitle || sessionTitle || sessionId || 'Featured Session'}`,
-        created_at: new Date().toISOString()
-      };
-
-      let insertRes = await fetch(`${supabaseUrl}/rest/v1/submissions`, {
-        method: 'POST',
-        headers: {
-          'apikey': supabaseKey,
-          'Authorization': `Bearer ${supabaseKey}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=representation'
-        },
-        body: JSON.stringify(insertPayload)
+      const { error: insertError } = await supabase.from('submissions').insert({
+        type: 'session_registration', name, email, mobile_number: phone.trim(),
+        session_id: session.id, session_title: session.title,
+        message: `Registered for session: ${session.title}`
       });
+      if (insertError) throw insertError;
 
-      if (!insertRes.ok) {
-        // Fallback: in case session_id/session_title columns are not yet present in live Supabase table
-        insertRes = await fetch(`${supabaseUrl}/rest/v1/submissions`, {
-          method: 'POST',
-          headers: {
-            'apikey': supabaseKey,
-            'Authorization': `Bearer ${supabaseKey}`,
-            'Content-Type': 'application/json',
-            'Prefer': 'return=representation'
-          },
-          body: JSON.stringify({
-            type: 'session_registration',
-            name,
-            email,
-            mobile_number: actualPhone,
-            why_join: actualTitle || sessionTitle || '',
-            message: `Registered for session: ${actualTitle || sessionTitle || sessionId || 'Featured Session'}`,
-            created_at: new Date().toISOString()
-          })
-        });
-
-        if (!insertRes.ok) {
-          const errorText = await insertRes.text();
-          console.warn(`Supabase session registration insert warning: ${errorText}`);
-        }
-      }
-
-      // Send email containing WhatsApp community link, poster image, and session details
+      let confirmationSent = false;
       try {
-        await sendSessionRegistrationEmail({
-          name,
-          email,
-          sessionTitle: actualTitle || sessionTitle || 'Intellect Circle Knowledge Session',
-          presenter: sessionPresenter,
-          date: sessionDate,
-          time: sessionTime,
-          format: sessionFormat,
-          meetLink: sessionMeetLink,
-          photo: sessionPhoto
+        const emailResult = await sendSessionRegistrationEmail({
+          name, email, sessionTitle: session.title, presenter: session.presenter,
+          date: sessionDisplayDate(session.scheduled_at, { weekday: 'long' }),
+          time: scheduledSessionTime(session.scheduled_at), format: session.format, meetLink: session.google_meet_link, photo: session.photo
         });
-      } catch (emailErr) {
-        console.error('[Session Email Error] Email delivery failed:', emailErr.message || emailErr);
+        confirmationSent = emailResult.success && !emailResult.simulated;
+      } catch (emailError) {
+        console.error('Registration confirmation could not be sent:', emailError.message);
       }
 
-      // Trigger background check for scheduled & reminder emails
       processScheduledSessionEmails({ supabase }).catch(console.error);
-
-      return res.status(200).json({
-        success: true,
-        message: 'Registration successful! The WhatsApp community link and session details have been sent to your email.'
-      });
+      return res.status(200).json({ success: true, confirmationSent });
     }
 
     if (action === 'delete-submission') {
-      const { id } = req.body;
-      if (!id) {
-        return res.status(400).json({ error: 'Missing submission ID' });
-      }
-
-      // Delete submission row
-      const deleteRes = await fetch(`${supabaseUrl}/rest/v1/submissions?id=eq.${id}`, {
-        method: 'DELETE',
-        headers: {
-          'apikey': supabaseKey,
-          'Authorization': `Bearer ${supabaseKey}`
-        }
-      });
-
-      if (!deleteRes.ok) {
-        const errorText = await deleteRes.text();
-        throw new Error(`Supabase delete failed: ${errorText}`);
-      }
-
-      return res.status(200).json({ success: true, message: 'Submission deleted successfully' });
+      const { id } = req.body || {};
+      if (typeof id !== 'string' || !id) return res.status(400).json({ error: 'Missing submission ID.' });
+      const { error } = await supabase.from('submissions').delete().eq('id', id);
+      if (error) throw error;
+      return res.status(200).json({ success: true });
     }
   } catch (error) {
     console.error(`Submissions action ${action} failed:`, error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: 'Unable to complete the submission request.' });
   }
 }

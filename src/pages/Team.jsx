@@ -1,8 +1,8 @@
 import React, { useState } from 'react'
 
-function Team({ data, saveDatabase }) {
+function Team({ data, submitContact }) {
   const admin = data.admin || {};
-  const team = data.team || [];
+  const team = (data.team || []).filter(member => member.is_visible !== false);
 
   // Modal State for contacting a specific team member
   const [selectedMember, setSelectedMember] = useState(null);
@@ -88,14 +88,12 @@ function Team({ data, saveDatabase }) {
       submittedAt: new Date().toISOString()
     };
 
-    // 1. Save to CMS database
-    const updatedData = { ...data };
-    if (!updatedData.submissions) updatedData.submissions = { applications: [], contacts: [] };
-    if (!updatedData.submissions.contacts) updatedData.submissions.contacts = [];
-    updatedData.submissions.contacts.unshift(messagePayload);
-    
-    if (saveDatabase) {
-      await saveDatabase(updatedData);
+    try {
+      await submitContact(messagePayload);
+    } catch (error) {
+      setErrors(previous => ({ ...previous, submit: error.message }));
+      setIsSubmitting(false);
+      return;
     }
 
     // 2. Dispatch via Web3Forms
@@ -165,7 +163,10 @@ function Team({ data, saveDatabase }) {
                   <div className="team-avatar-wrapper">
                     {member.photo ? (
                       <img 
-                        src={member.photo} 
+                        key={member.photo}
+                        src={member.photo}
+                        loading="lazy"
+                        decoding="async"
                         alt={member.name} 
                         className="team-avatar"
                         onError={(e) => {
@@ -277,6 +278,7 @@ function Team({ data, saveDatabase }) {
                   <p style={{ marginTop: '10px', fontSize: '0.95rem' }}>
                     Your message has been dispatched directly to <strong>{selectedMember.name}</strong>. They will reply to your email address soon.
                   </p>
+                  {errors.submit && <p role="alert">{errors.submit}</p>}
                   <button onClick={closeContactModal} className="btn btn-accent" style={{ marginTop: '20px' }}>
                     Done
                   </button>

@@ -1,189 +1,133 @@
-import { writeFileSync, existsSync, mkdirSync } from 'fs';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { createClient } from '@supabase/supabase-js';
-import { getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
+import { randomUUID } from 'node:crypto';
+import { canAccess, getAuthenticatedUser, getServiceClient, logActivity } from '../lib/_auth-middleware.js';
+
+const publicBucket = 'media';
+const privateBucket = 'media-files';
+const transferLimit = 50_000_000_000;
+const rasterTypes = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
+  gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
+  bmp: 'image/bmp', ico: 'image/x-icon'
+};
+
+function assetType(name, type) {
+  const extension = name.split('.').pop().toLowerCase();
+  const rasterType = rasterTypes[extension];
+  return rasterType && (!type || type === rasterType || type === 'application/octet-stream')
+    ? { bucket: publicBucket, contentType: rasterType, extension }
+    : { bucket: privateBucket, contentType: 'application/octet-stream' };
+}
+
+function assetLocation(asset) {
+  if (asset.storage_path) return { bucket: asset.storage_bucket, path: asset.storage_path };
+  const marker = '/storage/v1/object/public/media/';
+  const path = asset.url?.split(marker)[1];
+  return path ? { bucket: publicBucket, path: decodeURIComponent(path) } : {};
+}
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', true);
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization');
+  res.setHeader('Cache-Control', 'no-store');
+  const user = await getAuthenticatedUser(req).catch(() => null);
+  const allowed = ['media', 'sessions', 'blog', 'team', 'certificates', 'content_website', 'system']
+    .some(page => canAccess(user, page));
+  if (!allowed) return res.status(user ? 403 : 401).json({ error: 'Media permission required.' });
 
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
+  const supabase = getServiceClient();
+  const { action, search, id: queryId } = req.query || {};
+  const body = req.body || {};
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-  
-  if (!supabaseUrl || !supabaseKey) {
-    if (req.method === 'GET') {
-      const { readFileSync } = await import('fs');
-      const { join, dirname } = await import('path');
-      const { fileURLToPath } = await import('url');
-      try {
-        const defaultData = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data.json'), 'utf-8'));
-        return res.status(200).json(defaultData.media || []);
-      } catch (e) {
-        return res.status(200).json([]);
-      }
-    } else if (req.method === 'POST') {
-      return res.status(200).json({ success: true, url: 'https://via.placeholder.com/150', name: 'mock-upload.png', id: `media-${Date.now()}` });
+  try {
+    if (req.method === 'GET' && action === 'download') {
+      const { data: asset, error } = await supabase.from('media_library').select('*').eq('id', queryId).maybeSingle();
+      if (error) throw error;
+      if (!asset) return res.status(404).json({ error: 'Asset not found.' });
+      const { bucket, path } = assetLocation(asset);
+      if (!path) return res.status(200).json({ url: asset.url });
+      const result = await supabase.storage.from(bucket).createSignedUrl(path, 60, { download: asset.name });
+      if (result.error) throw result.error;
+      return res.status(200).json({ url: result.data.signedUrl });
     }
-    return res.status(200).json({ success: true });
-  }
 
-  const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
-
-  const { action } = req.query;
-
-  // GET requests (viewing media list) are public
-  if (req.method === 'GET') {
-    try {
-      const { search } = req.query;
+    if (req.method === 'GET') {
       let query = supabase.from('media_library').select('*').order('created_at', { ascending: false });
-      
-      if (search) {
-        query = query.ilike('name', `%${search}%`);
-      }
-      
+      if (typeof search === 'string' && search.trim()) query = query.ilike('name', `%${search.slice(0, 150)}%`);
       const { data, error } = await query;
       if (error) throw error;
       return res.status(200).json(data);
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
     }
-  }
 
-  // Modifying methods (POST, DELETE) require admin authentication
-  let user;
-  try {
-    user = await getAuthenticatedUser(req);
-    if (!user) {
-      return res.status(401).json({ error: 'Unauthorized admin user session required.' });
-    }
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-
-  try {
-    if (req.method === 'POST') {
-      if (action === 'upload') {
-        const { fileName, base64Data } = req.body;
-        if (!fileName || !base64Data) {
-          return res.status(400).json({ error: 'Missing fileName or base64Data.' });
-        }
-
-        const mimeMatch = base64Data.match(/^data:(image\/\w+);base64,/);
-        const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
-        const cleanBase64 = base64Data.replace(/^data:image\/\w+;base64,/, "");
-        const buffer = Buffer.from(cleanBase64, 'base64');
-
-        // Fallback to local file upload if Supabase is not configured (e.g. local offline development)
-        if (!supabaseUrl || !supabaseKey) {
-          try {
-            const __dirname = dirname(fileURLToPath(import.meta.url));
-            const uploadDir = resolve(__dirname, '..', 'public', 'uploads');
-            if (!existsSync(uploadDir)) {
-              mkdirSync(uploadDir, { recursive: true });
-            }
-            const destPath = resolve(uploadDir, fileName);
-            writeFileSync(destPath, buffer);
-            
-            return res.status(200).json({
-              success: true,
-              url: `/uploads/${fileName}`,
-              name: fileName,
-              size: buffer.length,
-              mime_type: mimeType
-            });
-          } catch (err) {
-            console.error('Local file upload fallback failed:', err);
-            return res.status(500).json({ error: err.message });
-          }
-        }
-
-        const uniqueFileName = `${Date.now()}-${fileName.replace(/\s+/g, '_')}`;
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('media')
-          .upload(uniqueFileName, buffer, {
-            contentType: mimeType,
-            upsert: true
-          });
-
-        if (uploadError) throw uploadError;
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('media')
-          .getPublicUrl(uniqueFileName);
-
-        const { data: dbItem, error: dbError } = await supabase.from('media_library').insert({
-          name: fileName,
-          url: publicUrl,
-          size: buffer.length,
-          mime_type: mimeType
-        }).select().single();
-
-        if (dbError) throw dbError;
-
-        await logActivity(user.email, 'Add Media Asset', `Uploaded media item: ${fileName}`);
-        return res.status(200).json({
-          success: true,
-          url: publicUrl,
-          name: fileName,
-          size: buffer.length,
-          mime_type: mimeType,
-          id: dbItem.id
-        });
-      } else {
-        // Standard media record insert (fallback/direct)
-        const { name, url, size, mime_type } = req.body;
-        if (!name || !url) {
-          return res.status(400).json({ error: 'Name and URL are required.' });
-        }
-
-        const { data, error } = await supabase.from('media_library').insert({
-          name,
-          url,
-          size,
-          mime_type
-        }).select().single();
-
-        if (error) throw error;
-
-        await logActivity(user.email, 'Add Media Asset', `Uploaded media item: ${name}`);
-        return res.status(200).json({ success: true, data });
+    if (req.method === 'POST' && ['create-upload', 'finish-upload'].includes(action)) {
+      const { name, size, type, path } = body;
+      if (typeof name !== 'string' || !name.trim() || name.length > 255 ||
+          !Number.isSafeInteger(size) || size < 0 || size > transferLimit) {
+        return res.status(400).json({ error: 'Enter a valid file name and size. Resumable transfers support up to 50 GB.' });
       }
+
+      const { bucket, contentType, extension } = assetType(name, type);
+      const storage = supabase.storage.from(bucket);
+      if (action === 'create-upload') {
+        const { data: bucketInfo, error: bucketError } = await supabase.storage.getBucket(bucket);
+        if (bucketError) throw bucketError;
+        if (bucketInfo.file_size_limit && size > bucketInfo.file_size_limit) {
+          return res.status(413).json({ error: 'This file exceeds the configured storage bucket limit.' });
+        }
+        const key = `${user.id}/${randomUUID()}${extension ? '.' + extension : ''}`;
+        const { data, error } = await storage.createSignedUploadUrl(key);
+        if (error) throw error;
+        const signedUrl = new URL(data.signedUrl);
+        const start = signedUrl.pathname.indexOf('/storage/v1/');
+        if (start < 0) throw new Error('Unexpected storage URL');
+        const endpoint = new URL(signedUrl.pathname.slice(0, start) + '/storage/v1/upload/resumable', signedUrl.origin);
+        if (/^[^.]+\.supabase\.co$/.test(endpoint.hostname)) {
+          endpoint.hostname = endpoint.hostname.replace('.supabase.co', '.storage.supabase.co');
+        }
+        return res.status(200).json({ bucket, path: key, token: data.token, contentType, endpoint: endpoint.href });
+      }
+
+      const filePattern = /^[a-f0-9-]{36}\/[a-f0-9-]{36}(?:\.[a-z0-9]+)?$/i;
+      if (typeof path !== 'string' || !filePattern.test(path) || !path.startsWith(`${user.id}/`)) {
+        return res.status(400).json({ error: 'Invalid upload path.' });
+      }
+
+      const { data: object, error: objectError } = await storage.info(path);
+      if (objectError) throw objectError;
+      if (Number(object.size) !== size || object.contentType !== contentType) {
+        return res.status(400).json({ error: 'The uploaded file does not match the expected size or type.' });
+      }
+      const url = bucket === publicBucket ? storage.getPublicUrl(path).data.publicUrl : '';
+      const { data: asset, error } = await supabase.from('media_library').upsert({
+        name, url, size, mime_type: bucket === publicBucket ? contentType : (typeof type === 'string' ? type.slice(0, 150) : '') || 'application/octet-stream',
+        storage_bucket: bucket, storage_path: path
+      }, { onConflict: 'storage_path', ignoreDuplicates: true }).select().maybeSingle();
+      if (error) throw error;
+      if (asset) {
+        await logActivity(user.email, 'Add Media Asset', `Uploaded ${name}`);
+        return res.status(200).json(asset);
+      }
+      const existing = await supabase.from('media_library').select('*').eq('storage_path', path).single();
+      if (existing.error) throw existing.error;
+      return res.status(200).json(existing.data);
     }
 
     if (req.method === 'DELETE') {
-      const { id } = req.body;
-      if (!id) {
-        return res.status(400).json({ error: 'Missing media ID.' });
+      if (!canAccess(user, 'media')) return res.status(403).json({ error: 'Media library permission required to delete assets.' });
+      const { data: asset, error } = await supabase.from('media_library').select('*').eq('id', body.id).maybeSingle();
+      if (error) throw error;
+      if (!asset) return res.status(200).json({ success: true });
+      const { bucket, path } = assetLocation(asset);
+      if (path) {
+        const result = await supabase.storage.from(bucket).remove([path]);
+        if (result.error) throw result.error;
       }
-
-      const { data: mediaItem } = await supabase.from('media_library').select('*').eq('id', id).single();
-      if (!mediaItem) {
-        return res.status(404).json({ error: 'Media asset not found.' });
-      }
-
-      await supabase.from('media_library').delete().eq('id', id);
-
-      if (mediaItem.url.includes('/storage/v1/object/public/media/')) {
-        const fileName = mediaItem.url.split('/storage/v1/object/public/media/')[1];
-        if (fileName) {
-          await supabase.storage.from('media').remove([fileName]);
-        }
-      }
-
-      await logActivity(user.email, 'Delete Media Asset', `Removed media item: ${mediaItem.name}`);
-      return res.status(200).json({ success: true, message: 'Media asset deleted successfully.' });
+      const remove = await supabase.from('media_library').delete().eq('id', asset.id);
+      if (remove.error) throw remove.error;
+      await logActivity(user.email, 'Delete Media Asset', `Removed ${asset.name}`);
+      return res.status(200).json({ success: true });
     }
 
-    return res.status(405).json({ error: 'Method not allowed' });
+    return res.status(405).json({ error: 'Method not allowed.' });
   } catch (error) {
-    console.error('Media Library CRUD failed:', error);
-    return res.status(500).json({ error: error.message });
+    console.error('Media request failed:', error.message);
+    return res.status(500).json({ error: 'Unable to complete the media request. Check storage setup and limits.' });
   }
 }

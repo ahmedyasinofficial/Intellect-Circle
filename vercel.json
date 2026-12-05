@@ -1,12 +1,20 @@
 {
+  "redirects": [
+    { "source": "/team", "destination": "/hierarchy", "permanent": true },
+    { "source": "/ai", "destination": "/assistant", "permanent": true }
+  ],
+  "headers": [
+    { "source": "/admin", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] },
+    { "source": "/api/:path*", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] }
+  ],
   "rewrites": [
     { "source": "/sitemap.xml", "destination": "/sitemap.xml" },
     { "source": "/robots.txt", "destination": "/robots.txt" },
-    { "source": "/api/login", "destination": "/api/auth?action=login" },
     { "source": "/api/restricted-users", "destination": "/api/auth" },
     { "source": "/api/activity-log", "destination": "/api/analytics?action=activity-log" },
     { "source": "/api/setup-db", "destination": "/api/settings?action=setup-db" },
     { "source": "/api/:path*", "destination": "/api/:path*" },
+    { "source": "/:page(about|sessions|hierarchy|apply|contact|blog|assistant|verify|admin)", "destination": "/seo/:page.html" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }

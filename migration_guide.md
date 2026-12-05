@@ -62,10 +62,19 @@ In your Vercel Project Dashboard, go to **Settings** -> **Environment Variables*
 | `VITE_SUPABASE_ANON_KEY` | Your Supabase project public anon key |
 | `SUPABASE_URL` | Same as `VITE_SUPABASE_URL` (for backend serverless API functions) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Your Supabase **service_role** API key (extremely secure, keep private) |
-| `ADMIN_SESSION_SECRET` | A secure, random string (e.g. `intellect_circle_secret_2026`) used to sign auth states |
 
 ---
 
 ## Step 6: Deploy to Production
 
 Deploy the updated branch to Vercel. Vercel will automatically compile the frontend and provision the serverless endpoints under `api/` to securely write, upload, and read from Supabase.
+
+## Apply the security, analytics, and media upgrade
+
+For an existing deployment, use [the upgrade SQL](supabase/migrations/202612060001_secure_site_and_analytics.sql) on the Supabase project linked to Vercel. Test it in staging first. Coordinate the SQL and application release because the migration closes direct client access to tables now served by the API. It preserves existing database records and removes the obsolete plaintext restricted-account password field. Use `supabase_schema.sql` for a new project.
+
+- Check that each full administrator has a Supabase Auth account and a matching `admin_users` row with role `admin` or `super_admin`. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side and configure both `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the browser. Exercise administrator sign-in against staging before switching traffic.
+- In Access Control, open each previous restricted account and set a new password to provision it through Supabase Auth. If that email already has a verified Auth account, link the existing identity by its verified UUID in `restricted_users.auth_user_id` and reset its password through Supabase Auth. Retire the old development credentials and rotate any reused passwords. Review production access logs separately for prior public-data exposure.
+- Review Storage Settings and the limits of the `media` and `media-files` buckets. The browser uploads directly to Supabase, and transfers over 6 MiB use resumable uploads. Supabase's actual global and bucket limits determine the permitted size below the 50 GB transfer ceiling. Raster images can be inserted into public content. Other formats stay in the private media library as downloads.
+- Browse a public page after deployment, then confirm that both analytics totals load in the admin dashboard. Verify one valid certificate through its public URL and test a media upload and authenticated download. Check an existing historical certificate in Supabase before deployment if it was previously stored only in the local JSON or public PDF folder.
+- The Vercel build regenerates the public sitemap and social metadata using the CMS settings available at build time. Browser metadata reflects CMS edits immediately after refresh. A new deployment refreshes the static metadata and sitemap for crawlers.

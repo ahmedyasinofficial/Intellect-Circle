@@ -1,3 +1,5 @@
+import { canAccess, getAuthenticatedUser } from '../lib/_auth-middleware.js';
+import { isUpcomingSession, scheduledSessionTime, sessionDisplayDate, sortPublicSessions } from '../lib/sessions.js';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -13,6 +15,21 @@ try {
   defaultData = { submissions: { applications: [], contacts: [] } };
 }
 
+function publicFallback() {
+  const { home, about, seo, sessions, blog, team, contact, admin } = defaultData;
+  const { upcoming, archive } = sortPublicSessions(sessions || []);
+  return {
+    home, about, seo, blog, contact,
+    admin: {
+      web3formsKey: admin?.web3formsKey,
+      promotionNotice: admin?.promotionNotice,
+      promotionNoticeEnabled: admin?.promotionNoticeEnabled
+    },
+    team: (team || []).filter(member => member.is_visible !== false),
+    sessions: [...upcoming, ...archive].map(({ googleMeetLink, meetLink, ...session }) => session)
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -24,11 +41,24 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+  const privateRequest = req.query?.scope === 'admin';
+  let user;
+  if (privateRequest) {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      user = await getAuthenticatedUser(req);
+      if (!user) return res.status(401).json({ error: 'Admin sign-in is required.' });
+    } catch {
+      return res.status(503).json({ error: 'Admin access is unavailable.' });
+    }
+  }
+
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !supabaseKey) {
-    return res.status(200).json(defaultData);
+    return res.status(200).json(publicFallback());
   }
 
   try {
@@ -72,7 +102,9 @@ export default async function handler(req, res) {
       supabase.from('team_members').select('*').order('sort_order', { ascending: true }),
       supabase.from('sessions').select('*').order('scheduled_at', { ascending: false }),
       supabase.from('blog').select('*').order('published_at', { ascending: false }),
-      supabase.from('submissions').select('*').order('created_at', { ascending: false })
+      canAccess(user, 'subs')
+        ? supabase.from('submissions').select('*').order('created_at', { ascending: false })
+        : { data: null }
     ]);
 
     // Handle site settings
@@ -216,41 +248,40 @@ export default async function handler(req, res) {
 
     // Parse specific vision/mission values if saved inside site config or just keep the formatted ones
     // Format team
-    const team = (teamRes.data || []).map(member => ({
+    const team = (teamRes.data || []).filter(member => canAccess(user, 'team') || member.is_visible !== false).map(member => ({
       id: member.id,
       name: member.name,
       role: member.role,
       bio: member.bio,
       photo: member.photo,
+      is_visible: member.is_visible,
       skills: member.skills || []
     }));
 
     // Format sessions
     const sessions = (sessionsRes.data || []).map(s => {
-      const computedStatus = s.status || 'upcoming';
+      const upcoming = isUpcomingSession({ ...s, status: s.status || 'upcoming' });
+      const computedStatus = !privateRequest && !upcoming && (!s.status || s.status === 'upcoming') ? 'completed' : s.status || 'upcoming';
       return {
         id: s.id,
         title: s.title,
         presenter: s.presenter,
-        date: new Date(s.scheduled_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
+        date: sessionDisplayDate(s.scheduled_at),
         scheduledAt: s.scheduled_at,
-        time: s.time || new Date(s.scheduled_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        time: scheduledSessionTime(s.scheduled_at),
         format: s.format,
         summary: s.summary,
-        isUpcoming: computedStatus === 'upcoming',
+        isUpcoming: upcoming,
         status: computedStatus,
         takeaways: s.takeaways || [],
         photo: s.photo,
         registrationLink: s.registration_link,
-        googleMeetLink: s.google_meet_link || '',
-        meetLink: s.google_meet_link || ''
+        ...(canAccess(user, 'sessions') && { googleMeetLink: s.google_meet_link || '', meetLink: s.google_meet_link || '' })
       };
     });
 
-    // Find featured session id (next upcoming or latest completed)
-    const nextUpcoming = sessions.find(s => s.isUpcoming);
-    const latestCompleted = sessions.find(s => !s.isUpcoming);
-    home.featuredSessionId = nextUpcoming ? nextUpcoming.id : (latestCompleted ? latestCompleted.id : '');
+    const { upcoming, archive } = sortPublicSessions(sessions);
+    home.featuredSessionId = (upcoming[0] || archive[0])?.id || '';
 
     // Format blog recaps
     const blog = (blogRes.data || []).map(b => ({
@@ -274,6 +305,8 @@ export default async function handler(req, res) {
       facebook: socialRes.data?.facebook || '',
       twitter: socialRes.data?.twitter || ''
     };
+
+    if (submissionsRes.error) throw submissionsRes.error;
 
     // Format submissions
     const applications = [];
@@ -361,19 +394,23 @@ export default async function handler(req, res) {
       home,
       about,
       team,
-      sessions,
+      sessions: privateRequest ? sessions : [...upcoming, ...archive],
       blog,
       contact,
-      submissions: {
-        applications,
-        contacts,
-        sessionRegistrations
-      }
+      ...(canAccess(user, 'subs') && { submissions: { applications, contacts, sessionRegistrations } })
     };
 
+    if (!canAccess(user, 'certificates') && !canAccess(user, 'system')) {
+      assembledData.admin = {
+        web3formsKey: siteSettings.web3forms_key || '',
+        promotionNotice: siteSettings.promotion_notice || '',
+        promotionNoticeEnabled: siteSettings.promotion_notice_enabled !== false
+      };
+    }
     return res.status(200).json(assembledData);
   } catch (error) {
     console.error('Error combining relational Supabase tables:', error);
-    return res.status(200).json(defaultData);
+    if (privateRequest) return res.status(503).json({ error: 'Admin data is unavailable.' });
+    return res.status(200).json(publicFallback());
   }
 }

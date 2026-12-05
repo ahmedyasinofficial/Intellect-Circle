@@ -3,6 +3,9 @@ import logoImage from '../assets/logo.png';
 import { supabase, isSupabaseConfigured } from '../supabase';
 import { exportToCSV, exportToExcel } from '../utils/exportData';
 import MediaLibrary from '../components/MediaLibrary';
+import { uploadMedia } from '../utils/uploadMedia';
+import { extractAttendeesFromText } from '../utils/attendeeText';
+import { sessionInputValue, scheduledSessionTime } from '../../lib/sessions.js';
 import RichTextEditor from '../components/RichTextEditor';
 import { 
   OverviewIcon, CopyIcon, StatsIcon, CalendarIcon, BlogIcon, 
@@ -24,31 +27,9 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
   const contact = data.contact || {};
   const seo = data.seo || {};
 
-  // Supabase Auth and Token state
-  const [token, setToken] = useState(() => {
-    try {
-      const stored = localStorage.getItem('ic_admin_active_user_perms');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && !parsed.isMaster && parsed.userEmail) {
-          return 'custom-token-' + (parsed.userEmail || 'restricted');
-        }
-      }
-    } catch {}
-    return null;
-  });
+  const [token, setToken] = useState(null);
+  const [userEmail, setUserEmail] = useState('');
 
-  const [userEmail, setUserEmail] = useState(() => {
-    try {
-      const stored = localStorage.getItem('ic_admin_active_user_perms');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && parsed.userEmail) return parsed.userEmail;
-      }
-    } catch {}
-    return '';
-  });
-  
   // Dashboard metrics and activity logs
   const [activityLogs, setActivityLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(false);
@@ -74,90 +55,30 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
   const [globalSearch, setGlobalSearch] = useState('');
   const [userAccessRole, setUserAccessRole] = useState('full');
 
-  // Custom User Credentials & Granular Page Access Rights
-  const [customUsers, setCustomUsers] = useState(() => {
-    try {
-      const stored = localStorage.getItem('ic_admin_custom_users');
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return [
-      {
-        id: 'usr-default-editor',
-        email: 'editor@intellectcircle.org',
-        password: 'editor123',
-        name: 'Blog & Content Editor',
-        allowedPages: ['blog', 'overview', 'sessions']
-      }
-    ];
-  });
-
-  const [activeUserPermissions, setActiveUserPermissions] = useState(() => {
-    try {
-      const stored = localStorage.getItem('ic_admin_active_user_perms');
-      if (stored) return JSON.parse(stored);
-    } catch {}
-    return { isMaster: true, allowedPages: ['*'] };
-  });
-
-  const [newUserForm, setNewUserForm] = useState({
-    email: '',
-    password: '',
-    name: '',
-    allowedPages: ['blog']
-  });
+  const [customUsers, setCustomUsers] = useState([]);
+  const [activeUserPermissions, setActiveUserPermissions] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
 
-  const saveCustomUsers = async (users) => {
-    setCustomUsers(users);
-    try {
-      localStorage.setItem('ic_admin_custom_users', JSON.stringify(users));
-    } catch {}
+  const loadCustomUsers = async (accessToken) => {
+    const response = await fetch('/api/restricted-users', {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (response.ok) setCustomUsers((await response.json()).users);
+  };
 
+  const saveCustomUser = async (user, remove = false) => {
     try {
-      const res = await fetch('/api/restricted-users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ users })
+      const response = await fetch('/api/restricted-users', {
+        method: remove ? 'DELETE' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(remove ? { id: user.id } : { user })
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        console.error('[saveCustomUsers] Backend save error:', errData);
-        triggerNotification(errData.error || 'Failed to sync users with database.', 'error');
-        return false;
-      }
-
-      // Re-fetch fresh user list from server after save
-      const freshRes = await fetch('/api/restricted-users');
-      if (freshRes.ok) {
-        const freshData = await freshRes.json();
-        if (Array.isArray(freshData.users)) {
-          setCustomUsers(freshData.users);
-          try {
-            localStorage.setItem('ic_admin_custom_users', JSON.stringify(freshData.users));
-          } catch {}
-
-          // If active user is a restricted user, sync activeUserPermissions immediately
-          if (activeUserPermissions && !activeUserPermissions.isMaster && userEmail) {
-            const currentEmail = userEmail.toLowerCase().trim();
-            const updatedSelf = freshData.users.find(u => u.email?.toLowerCase().trim() === currentEmail);
-            if (updatedSelf) {
-              const newPerms = {
-                isMaster: false,
-                allowedPages: updatedSelf.allowedPages || [],
-                userEmail: updatedSelf.email,
-                name: updatedSelf.name
-              };
-              setActiveUserPermissions(newPerms);
-              try {
-                localStorage.setItem('ic_admin_active_user_perms', JSON.stringify(newPerms));
-              } catch {}
-            }
-          }
-        }
-      }
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      await loadCustomUsers(token);
       return true;
-    } catch (err) {
-      console.warn('[saveCustomUsers] Server sync error:', err.message);
+    } catch (error) {
+      triggerNotification(error.message || 'Failed to save the restricted account.', 'error');
       return false;
     }
   };
@@ -323,81 +244,52 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Check Supabase session
-  useEffect(() => {
-    const checkSession = async () => {
-      if (isSupabaseConfigured()) {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) {
-          setToken(session.access_token);
-          setUserEmail(session.user.email);
-          if (!isLoggedIn) onLogin();
-        }
+  const loadAdminSession = useCallback(async (session, signal) => {
+    if (!session) return false;
+    const response = await fetch('/api/auth?action=session', {
+      headers: { Authorization: `Bearer ${session.access_token}` }, signal
+    });
+    if (!response.ok) return false;
 
-        // Listen for changes
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-          if (session) {
-            setToken(session.access_token);
-            setUserEmail(session.user.email);
-            if (!isLoggedIn) onLogin();
-          } else {
-            // Only log out if current session is NOT a restricted custom user session
-            const isCustomUser = activeUserPermissions && !activeUserPermissions.isMaster;
-            if (!isCustomUser) {
-              setToken(null);
-              setUserEmail('');
-              if (isLoggedIn) onLogout();
-            }
+    const { user } = await response.json();
+    if (signal?.aborted) return false;
+    setToken(session.access_token);
+    setUserEmail(user.email);
+    setActiveUserPermissions(user);
+    onLogin();
+    return true;
+  }, [onLogin]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const controller = new AbortController();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN') return; // The login form checks permissions before opening the dashboard.
+      if (!session) {
+        setToken(null);
+        setActiveUserPermissions(null);
+      } else {
+        loadAdminSession(session, controller.signal).then(allowed => {
+          if (!allowed && !controller.signal.aborted) {
+            setToken(null);
+            setActiveUserPermissions(null);
           }
+        }).catch(error => {
+          if (error.name !== 'AbortError') console.error('Could not restore admin session:', error);
         });
-
-        return () => subscription.unsubscribe();
       }
+    });
+    return () => {
+      controller.abort();
+      subscription.unsubscribe();
     };
-    checkSession();
-  }, [isLoggedIn, activeUserPermissions]);
+  }, [loadAdminSession]);
 
-  // Fetch restricted users on mount & keep active user permissions fresh
   useEffect(() => {
-    const fetchRestrictedUsers = async () => {
-      try {
-        const res = await fetch('/api/restricted-users');
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.users) && data.users.length > 0) {
-            setCustomUsers(data.users);
-            try {
-              localStorage.setItem('ic_admin_custom_users', JSON.stringify(data.users));
-            } catch {}
-
-            // Keep activeUserPermissions in sync if logged in as a restricted user
-            const storedPerms = localStorage.getItem('ic_admin_active_user_perms');
-            if (storedPerms) {
-              try {
-                const parsedPerms = JSON.parse(storedPerms);
-                if (parsedPerms && !parsedPerms.isMaster && parsedPerms.userEmail) {
-                  const match = data.users.find(u => u.email?.toLowerCase().trim() === parsedPerms.userEmail.toLowerCase().trim());
-                  if (match) {
-                    const freshPerms = {
-                      isMaster: false,
-                      allowedPages: match.allowedPages || [],
-                      userEmail: match.email,
-                      name: match.name
-                    };
-                    setActiveUserPermissions(freshPerms);
-                    localStorage.setItem('ic_admin_active_user_perms', JSON.stringify(freshPerms));
-                  }
-                }
-              } catch {}
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to load restricted users from API:', err);
-      }
-    };
-    fetchRestrictedUsers();
-  }, []);
+    if (token && activeUserPermissions?.isMaster) {
+      loadCustomUsers(token).catch(error => console.error('Could not load restricted accounts:', error));
+    }
+  }, [token, activeUserPermissions]);
 
   // Auto switch tab if current activeTab becomes disallowed for a restricted user
   useEffect(() => {
@@ -409,241 +301,74 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     }
   }, [activeUserPermissions, activeTab, isPageAllowed]);
 
-  // Fetch live submissions & logs on login/tab switch
   const fetchSubmissionsAndLogs = async () => {
+    if (!token) return;
+    const headers = { Authorization: `Bearer ${token}` };
+
     setSubsLoading(true);
     try {
-      const response = await fetch('/api/get-data');
-      if (response.ok) {
-        const freshData = await response.json();
-        if (freshData && freshData.submissions) {
-          setSubmissions(freshData.submissions);
-        }
-        if (refreshData) refreshData(freshData);
-      }
+      const response = await fetch('/api/get-data?scope=admin', { headers });
+      if (!response.ok) throw new Error('Could not load admin data.');
+      const freshData = await response.json();
+      const { submissions: privateSubmissions, ...settings } = freshData;
+      if (privateSubmissions) setSubmissions(privateSubmissions);
+      refreshData(settings);
     } catch (error) {
-      console.error('Failed to fetch data:', error);
-      setSubmissions(data.submissions || { applications: [], contacts: [] });
+      console.error('Failed to load admin data:', error);
     } finally {
       setSubsLoading(false);
-    }
-
-    // Fetch activity logs
-    if (isLoggedIn) {
-      setLogsLoading(true);
-      try {
-        const response = await fetch('/api/activity-log', {
-          headers: { ...(token && { 'Authorization': `Bearer ${token}` }) }
-        });
-        if (response.ok) {
-          const logs = await response.json();
-          setActivityLogs(logs || []);
-        }
-      } catch (err) {
-        console.error('Failed to load logs:', err);
-      } finally {
-        setLogsLoading(false);
-      }
-    }
-
-    // Fetch analytics
-    setAnalyticsLoading(true);
-    try {
-      const aRes = await fetch('/api/analytics');
-      if (aRes.ok) {
-        const aData = await aRes.json();
-        setAnalyticsData(aData);
-      }
-    } catch (err) {
-      console.error('Failed to load analytics:', err);
-    } finally {
-      setAnalyticsLoading(false);
     }
   };
 
   useEffect(() => {
-    if (isLoggedIn) {
-      fetchSubmissionsAndLogs();
+    if (!token) return;
+    fetchSubmissionsAndLogs();
+
+    if (isPageAllowed('logs')) {
+      setLogsLoading(true);
+      fetch('/api/activity-log', { headers: { Authorization: `Bearer ${token}` } })
+        .then(async response => { if (response.ok) setActivityLogs(await response.json()); })
+        .catch(error => console.error('Failed to load activity logs:', error))
+        .finally(() => setLogsLoading(false));
     }
-  }, [isLoggedIn, activeTab, token]);
 
-  // Authenticate Login
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
+    if (activeTab === 'overview' && isPageAllowed('overview')) {
+      setAnalyticsLoading(true);
+      fetch('/api/analytics', { headers: { Authorization: `Bearer ${token}` } })
+        .then(async response => {
+          if (!response.ok) throw new Error('Analytics unavailable');
+          setAnalyticsData(await response.json());
+        })
+        .catch(() => setAnalyticsData({ pageViews: null, uniqueVisitors: null, chartData: [] }))
+        .finally(() => setAnalyticsLoading(false));
+    }
+  }, [token, activeTab, isPageAllowed]);
+
+  const handleLoginSubmit = async (event) => {
+    event.preventDefault();
     setLoginError('');
-    setLoading(true);
-
-    const inputEmail = loginEmail.trim().toLowerCase();
-    const inputPass = loginPassword.trim();
-
-    if (!inputEmail || !inputPass) {
-      setLoginError('Please enter both email and password.');
-      setLoading(false);
+    if (!supabase) {
+      setLoginError('Connect Supabase to sign in to the admin dashboard.');
       return;
     }
 
-    // 1. Gather all custom/restricted users from all sources
-    let allCustomUsers = [];
-
-    // Local state & localStorage
+    setLoading(true);
     try {
-      if (Array.isArray(customUsers)) allCustomUsers.push(...customUsers);
-      const stored = localStorage.getItem('ic_admin_custom_users');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) allCustomUsers.push(...parsed);
+      const { data: auth, error } = await supabase.auth.signInWithPassword({
+        email: loginEmail.trim(), password: loginPassword
+      });
+      if (error) throw error;
+      if (!(await loadAdminSession(auth.session))) {
+        await supabase.auth.signOut();
+        throw new Error('This account does not have admin access.');
       }
-    } catch {}
-
-    // API fetch
-    try {
-      const resp = await fetch('/api/restricted-users');
-      if (resp.ok) {
-        const json = await resp.json();
-        if (Array.isArray(json.users) && json.users.length > 0) {
-          allCustomUsers.push(...json.users);
-          setCustomUsers(json.users);
-          try {
-            localStorage.setItem('ic_admin_custom_users', JSON.stringify(json.users));
-          } catch {}
-        }
-      }
-    } catch (fetchErr) {
-      console.warn('[Login] Could not fetch server-side users:', fetchErr.message);
-    }
-
-    // Direct Supabase query fallback
-    if (isSupabaseConfigured()) {
-      try {
-        const { data: supaUsers } = await supabase.from('restricted_users').select('*');
-        if (supaUsers && Array.isArray(supaUsers) && supaUsers.length > 0) {
-          const mapped = supaUsers.map(r => ({
-            id: r.id,
-            email: r.email,
-            password: r.password,
-            name: r.name,
-            allowedPages: r.allowed_pages || []
-          }));
-          allCustomUsers.push(...mapped);
-        }
-      } catch (sbErr) {
-        console.warn('[Login] Supabase direct check failed:', sbErr);
-      }
-    }
-
-    // Deduplicate by email case-insensitively
-    const userMap = new Map();
-    allCustomUsers.forEach(u => {
-      if (u && u.email) {
-        userMap.set(u.email.trim().toLowerCase(), u);
-      }
-    });
-    const uniqueUsers = Array.from(userMap.values());
-
-    // Check if input email belongs to a restricted user
-    const existingRestrictedUser = uniqueUsers.find(u =>
-      u.email?.trim().toLowerCase() === inputEmail
-    );
-
-    if (existingRestrictedUser) {
-      if (existingRestrictedUser.password?.trim() === inputPass) {
-        const perms = {
-          isMaster: false,
-          allowedPages: existingRestrictedUser.allowedPages || [],
-          userEmail: existingRestrictedUser.email,
-          name: existingRestrictedUser.name
-        };
-        setToken('custom-token-' + existingRestrictedUser.id);
-        setUserEmail(existingRestrictedUser.email);
-        setActiveUserPermissions(perms);
-        try {
-          localStorage.setItem('ic_admin_active_user_perms', JSON.stringify(perms));
-        } catch {}
-        onLogin();
-        const allowedList = existingRestrictedUser.allowedPages || [];
-        const firstAllowed = allowedList.includes('overview') 
-          ? 'overview' 
-          : (allowedList.find(p => p !== 'access') || 'blog');
-        setActiveTab(firstAllowed);
-        triggerNotification(`Signed in as ${existingRestrictedUser.name || existingRestrictedUser.email} (Restricted Access).`, 'success');
-        setLoading(false);
-        return;
-      } else {
-        setLoginError('Invalid email or password.');
-        setLoading(false);
-        return;
-      }
-    }
-
-    // 2. Production Mode: Auth with Supabase
-    if (isSupabaseConfigured()) {
-      try {
-        const { data: authData, error } = await supabase.auth.signInWithPassword({
-          email: loginEmail,
-          password: loginPassword
-        });
-
-        if (error) {
-          setLoginError(error.message);
-        } else {
-          const perms = { isMaster: true, allowedPages: ['*'] };
-          setActiveUserPermissions(perms);
-          try {
-            localStorage.setItem('ic_admin_active_user_perms', JSON.stringify(perms));
-          } catch {}
-          setToken(authData.session.access_token);
-          setUserEmail(authData.user.email);
-          onLogin();
-          triggerNotification('Logged in successfully through Supabase Auth.', 'success');
-          fetch('/api/activity-log', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authData.session.access_token}` },
-            body: JSON.stringify({ action: 'Admin Login', details: `Signed in via Supabase Auth as ${authData.user.email}` })
-          }).catch(() => {});
-        }
-      } catch (err) {
-        setLoginError('Authentication connection error.');
-      } finally {
-        setLoading(false);
-      }
-    } else {
-      // 3. Fallback Development Login
-      try {
-        const res = await fetch('/api/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: loginEmail, password: loginPassword })
-        });
-
-        if (res.ok) {
-          const result = await res.json();
-          const perms = { isMaster: true, allowedPages: ['*'] };
-          setActiveUserPermissions(perms);
-          try {
-            localStorage.setItem('ic_admin_active_user_perms', JSON.stringify(perms));
-          } catch {}
-          setToken(result.session.access_token);
-          setUserEmail(result.user.email);
-          onLogin();
-          triggerNotification('Logged in as Master Administrator.', 'success');
-          fetch('/api/activity-log', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${result.session.access_token}` },
-            body: JSON.stringify({ action: 'Admin Login', details: `Signed in as Master Admin ${result.user.email}` })
-          }).catch(() => {});
-        } else {
-          const errData = await res.json();
-          setLoginError(errData.error || 'Invalid email or password.');
-        }
-      } catch (err) {
-        setLoginError('Local development authentication error.');
-      } finally {
-        setLoading(false);
-      }
+      setLoginPassword('');
+    } catch (error) {
+      setLoginError(error.message || 'Could not sign in.');
+    } finally {
+      setLoading(false);
     }
   };
-
-
 
   // Sign out
   const handleLogoutClick = async () => {
@@ -663,7 +388,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     } catch {}
     setToken(null);
     setUserEmail('');
-    setActiveUserPermissions({ isMaster: true, allowedPages: ['*'] });
+    setActiveUserPermissions(null);
     onLogout();
     triggerNotification('Signed out successfully.');
   };
@@ -752,11 +477,11 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           'Content-Type': 'application/json',
           ...(token && { 'Authorization': `Bearer ${token}` })
         },
-        body: JSON.stringify(updated)
+        body: JSON.stringify({ home: { ...updated.home, stats: undefined }, about: updated.about })
       });
 
       if (response.ok) {
-        saveDatabase(updated);
+        saveDatabase(updated, { persist: false });
         triggerNotification('Page content saved successfully.');
       } else {
         const errJson = await response.json().catch(() => ({}));
@@ -796,7 +521,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       });
 
       if (response.ok) {
-        saveDatabase(updated);
+        saveDatabase(updated, { persist: false });
         triggerNotification('Statistics saved successfully.');
       } else {
         triggerNotification('Failed to save statistics.', 'error');
@@ -830,11 +555,11 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           'Content-Type': 'application/json',
           ...(token && { 'Authorization': `Bearer ${token}` })
         },
-        body: JSON.stringify(updated)
+        body: JSON.stringify({ contact: updated.contact })
       });
 
       if (response.ok) {
-        saveDatabase(updated);
+        saveDatabase(updated, { persist: false });
         triggerNotification('Contact details and social links updated.');
       } else {
         triggerNotification('Failed to save settings.', 'error');
@@ -851,7 +576,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     const updatedSeo = { ...seo };
     
     // Loop pages keys
-    ['home', 'about', 'sessions', 'team', 'apply', 'contact'].forEach(p => {
+    ['home', 'about', 'sessions', 'team', 'apply', 'contact', 'blog', 'assistant', 'verify'].forEach(p => {
       updatedSeo[p] = {
         title: fd.get(`seo_${p}_title`),
         description: fd.get(`seo_${p}_desc`),
@@ -871,11 +596,11 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           'Content-Type': 'application/json',
           ...(token && { 'Authorization': `Bearer ${token}` })
         },
-        body: JSON.stringify(updated)
+        body: JSON.stringify({ seo: updated.seo })
       });
 
       if (response.ok) {
-        saveDatabase(updated);
+        saveDatabase(updated, { persist: false });
         triggerNotification('SEO Settings updated successfully.');
       } else {
         triggerNotification('Failed to save SEO config.', 'error');
@@ -913,11 +638,11 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           'Content-Type': 'application/json',
           ...(token && { 'Authorization': `Bearer ${token}` })
         },
-        body: JSON.stringify(updated)
+        body: JSON.stringify({ admin: updated.admin })
       });
 
       if (response.ok) {
-        saveDatabase(updated);
+        saveDatabase(updated, { persist: false });
         triggerNotification('System configurations updated successfully.');
       } else {
         triggerNotification('Failed to save configuration.', 'error');
@@ -1025,7 +750,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
    * Core deduplication & normalization shared by all import methods.
    * Accepts an array of { name, email } raw objects.
    */
-  const processAttendeeRows = (rows) => {
+  const processAttendeeRows = (rows, notify = true) => {
     const results = [];
     const dupes = [];
     const seenEmails = new Set();
@@ -1036,7 +761,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       if (!name || name.toLowerCase() === email.toLowerCase()) {
         name = email.split('@')[0].replace(/[._-]/g, ' ');
       }
-      name = name.replace(/\b\w/g, c => c.toUpperCase());
+      if (!rawName) name = name.replace(/\b\w/g, c => c.toUpperCase());
 
       const record = {
         id: `att-${Date.now()}-${Math.random().toString(36).slice(-4)}`,
@@ -1058,88 +783,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     const sel = {};
     results.forEach(r => { sel[r.id] = true; });
     setSelectedAttendees(sel);
-    triggerNotification(`Imported ${results.length} attendees. ${dupes.length} duplicates skipped.`);
-  };
-
-  /**
-   * Intelligent name+email extractor from any plain text.
-   * Handles: "Name <email>", "Name, email", "Name\temail", email-only lines,
-   * table-like structures from PDF/copied spreadsheets.
-   */
-  const extractAttendeesFromText = (text) => {
-    const EMAIL_RE = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g;
-    const rows = [];
-
-    // Strategy 1: "Full Name <email@domain.com>" or "Name (email)"
-    const angleBracket = /([A-Za-z][^<\n(]{1,60}?)\s*[<(]([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})[>)]/g;
-    let m;
-    const foundByAngle = new Set();
-    while ((m = angleBracket.exec(text)) !== null) {
-      const name = m[1].trim().replace(/[,;]+$/, '');
-      const email = m[2].toLowerCase();
-      if (name && email) {
-        rows.push({ name, email });
-        foundByAngle.add(email);
-      }
-    }
-
-    // Strategy 2: line-by-line — find email in line and infer name from rest
-    const lines = text.split(/\r?\n/);
-    const nameHeaderVariants = [
-      'name', 'full name', 'fullname', 'participant name', 'participantname',
-      'student name', 'studentname', 'recipient name', 'recipientname',
-      'attendee name', 'attendeename', 'first name', 'firstname',
-      'member name', 'membername', 'person', 'person name', 'email', 'e-mail'
-    ];
-
-    const parseLine = (line) =>
-      line.split(/(?:,|\t|\s{2,})(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-          .map(col => col.replace(/^"|"$/g, '').trim())
-          .filter(Boolean);
-
-    // Detect header row
-    const firstLineCols = parseLine(lines[0] || '');
-    let nameColIdx = -1;
-    let startRow = 0;
-    const hasHeader = firstLineCols.some(col => nameHeaderVariants.includes(col.toLowerCase()));
-    if (hasHeader) {
-      startRow = 1;
-      nameColIdx = firstLineCols.findIndex(col =>
-        ['name', 'full name', 'fullname', 'participant name', 'student name',
-         'recipient name', 'attendee name', 'first name', 'member name', 'person'].includes(col.toLowerCase())
-      );
-    }
-
-    for (let i = startRow; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-
-      const emailMatches = line.match(EMAIL_RE);
-      if (!emailMatches) continue;
-      const email = emailMatches[0].toLowerCase();
-      if (foundByAngle.has(email)) continue; // already captured
-
-      const cols = parseLine(line);
-      const emailColIdx = cols.findIndex(col => col.toLowerCase() === email);
-
-      let name = '';
-      if (nameColIdx !== -1 && nameColIdx < cols.length && nameColIdx !== emailColIdx) {
-        name = cols[nameColIdx];
-      } else {
-        // Pick first non-email, non-numeric column
-        for (let c = 0; c < cols.length; c++) {
-          const col = cols[c];
-          if (c !== emailColIdx && col && !/^[\d:.\-/]+$/.test(col) && !EMAIL_RE.test(col)) {
-            name = col;
-            break;
-          }
-        }
-      }
-
-      rows.push({ name, email });
-    }
-
-    return rows;
+    if (notify) triggerNotification(`Imported ${results.length} attendees. ${dupes.length} duplicates skipped.`);
   };
 
   /**
@@ -1297,18 +941,16 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
   /**
    * Paste / free-text import handler.
    */
-  const handlePasteImport = () => {
-    if (!pasteText.trim()) {
-      triggerNotification('Please paste some text first.', 'error');
-      return;
+  const handlePasteImport = (text) => {
+    setPasteText(text);
+    const rows = extractAttendeesFromText(text);
+    if (rows.length) {
+      processAttendeeRows(rows, false);
+    } else {
+      setParsedAttendees([]);
+      setSelectedAttendees({});
+      setAttendanceDuplicates([]);
     }
-    const rows = extractAttendeesFromText(pasteText);
-    if (rows.length === 0) {
-      triggerNotification('Could not find any email addresses in the pasted text.', 'error');
-      return;
-    }
-    processAttendeeRows(rows);
-    setPasteText('');
   };
 
   const handleBatchIssue = async () => {
@@ -1482,7 +1124,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
 
   const handleCertDownload = useCallback(async (cert) => {
     try {
-      const res = await fetch(buildCertPdfUrl(cert, { inline: false }));
+      const res = await fetch(buildCertPdfUrl(cert, { inline: false }), { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) throw new Error('Failed to generate PDF');
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -1496,7 +1138,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     } catch (err) {
       triggerNotification('Failed to download certificate PDF.', 'error');
     }
-  }, [buildCertPdfUrl]);
+  }, [buildCertPdfUrl, token]);
 
   useEffect(() => {
     if (!previewCert) {
@@ -1515,7 +1157,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setPreviewError(null);
     setPreviewPdfUrl(null);
 
-    fetch(buildCertPdfUrl(previewCert, { inline: true }))
+    fetch(buildCertPdfUrl(previewCert, { inline: true }), { headers: { Authorization: `Bearer ${token}` } })
       .then(async (res) => {
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
@@ -1538,7 +1180,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       });
 
     return () => { cancelled = true; };
-  }, [previewCert, buildCertPdfUrl, previewKey]);
+  }, [previewCert, buildCertPdfUrl, previewKey, token]);
 
   const handleCertCreate = async (e) => {
     e.preventDefault();
@@ -1705,49 +1347,19 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setTeamSubTab('create');
   };
 
-  // Generic file upload → Media Library → returns URL
   const handleFileUpload = async (file, onSuccess) => {
     if (!file) return;
-    
-    if (file.size > 5 * 1024 * 1024) {
-      alert('File size exceeds the 5MB limit.');
-      return;
-    }
-
     setLoading(true);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64Data = reader.result;
-      try {
-        const response = await fetch('/api/media?action=upload', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token && { 'Authorization': `Bearer ${token}` })
-          },
-          body: JSON.stringify({ fileName: file.name, base64Data })
-        });
-
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success) {
-            onSuccess(result.url);
-            triggerNotification('Image uploaded successfully.');
-          } else {
-            alert('Upload failed. Check console.');
-          }
-        } else {
-          const errData = await response.json().catch(() => ({}));
-          alert(`Upload failed: ${errData.error || response.statusText}`);
-        }
-      } catch (err) {
-        console.error('Error uploading file:', err);
-        alert('Upload failed. Check console.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const asset = await uploadMedia(file, token);
+      if (!asset.url) throw new Error('Choose a raster image for this field.');
+      onSuccess(asset.url);
+      triggerNotification('Image uploaded successfully.');
+    } catch (error) {
+      triggerNotification(error.message || 'Upload failed.', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleMemberPhotoUpload = (e) => {
@@ -1860,7 +1472,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setSessionForm({
       title: '',
       presenter: '',
-      scheduled_at: new Date(Date.now() + 86400000).toISOString().substring(0, 16),
+      scheduled_at: sessionInputValue(Date.now() + 86400000),
       time: '18:00 PKT',
       format: '30min talk + Q&A',
       summary: '',
@@ -1881,7 +1493,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setSessionForm({
       title: s.title,
       presenter: s.presenter,
-      scheduled_at: s.scheduledAt ? new Date(s.scheduledAt).toISOString().substring(0, 16) : (s.scheduled_at ? new Date(s.scheduled_at).toISOString().substring(0, 16) : new Date().toISOString().substring(0, 16)),
+      scheduled_at: sessionInputValue(s.scheduledAt || s.scheduled_at || Date.now()),
       time: s.time || '18:00 PKT',
       format: s.format || '',
       summary: s.summary || '',
@@ -2180,18 +1792,25 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     const notifyEnabled = sessionForm.notify_members !== false;
     const notifyScheduled = notifyEnabled && sessionForm.notify_timing === 'scheduled' && sessionForm.notify_send_at;
 
+    const scheduledAt = new Date(`${sessionForm.scheduled_at}+05:00`);
+    if (!Number.isFinite(scheduledAt.valueOf())) {
+      triggerNotification('Enter a valid session date and time.', 'error');
+      return;
+    }
+    const schedule = {
+      ...sessionForm,
+      scheduled_at: scheduledAt.toISOString(),
+      time: scheduledSessionTime(scheduledAt)
+    };
     const body = isNew
       ? {
-          ...sessionForm,
+          ...schedule,
           notifyMembers: notifyEnabled,
           notify_enabled: notifyEnabled,
           notify_timing: sessionForm.notify_timing || 'immediate',
           notify_send_at: notifyScheduled ? new Date(sessionForm.notify_send_at).toISOString() : null
         }
-      : {
-          id: editingSession.id,
-          ...sessionForm
-        };
+      : { ...schedule, id: editingSession.id };
 
     try {
       const res = await fetch(url, {
@@ -2336,7 +1955,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
 
         const updatedData = { ...data, blog: updatedBlogs };
         if (saveDatabase) {
-          saveDatabase(updatedData);
+          saveDatabase(updatedData, { persist: false });
         }
 
         triggerNotification(isNew ? 'Added blog recap article.' : 'Updated blog recap article.', 'success');
@@ -2371,7 +1990,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
         const updatedBlogs = currentBlogs.filter(b => b.id !== id);
         const updatedData = { ...data, blog: updatedBlogs };
         if (saveDatabase) {
-          saveDatabase(updatedData);
+          saveDatabase(updatedData, { persist: false });
         }
         triggerNotification('Deleted blog recap successfully.');
         fetchSubmissionsAndLogs();
@@ -2386,9 +2005,13 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     if (!window.confirm(`Are you sure you want to delete this record?`)) {
       return;
     }
-    await deleteSubmission(type, id);
-    triggerNotification('Submission deleted successfully.');
-    fetchSubmissionsAndLogs();
+    try {
+      await deleteSubmission(type, id, token);
+      triggerNotification('Submission deleted successfully.');
+      fetchSubmissionsAndLogs();
+    } catch (error) {
+      triggerNotification(error.message, 'error');
+    }
   };
 
   // CSV / Excel Export triggers
@@ -2416,7 +2039,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
   const handleExportClick = handleExportCSVClick;
 
   // Unauthenticated Login view
-  if (!isLoggedIn) {
+  if (!isLoggedIn || !token) {
     return (
       <div className="container" style={{ padding: '80px 0', maxWidth: '480px' }}>
         <div className="admin-login-card">
@@ -2678,7 +2301,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           />
           <span className="user-email-badge admin-header-email">
             {activeUserPermissions && !activeUserPermissions.isMaster
-              ? (activeUserPermissions.name || activeUserPermissions.userEmail)
+              ? (activeUserPermissions.name || activeUserPermissions.email)
               : (userEmail || 'Administrator')}
             {' — '}
             {activeUserPermissions && !activeUserPermissions.isMaster ? 'Restricted' : 'Master Admin'}
@@ -3080,7 +2703,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                       <StatsIcon />
                     </div>
                   </div>
-                  <div className="overview-metric-value">{analyticsLoading ? '...' : analyticsData.pageViews.toLocaleString()}</div>
+                  <div className="overview-metric-value">{analyticsLoading ? '...' : (analyticsData.pageViews?.toLocaleString() ?? 'Unavailable')}</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
                     <span className="overview-metric-trend positive">Recorded</span>
                   </div>
@@ -3093,7 +2716,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                       <OverviewIcon />
                     </div>
                   </div>
-                  <div className="overview-metric-value">{analyticsLoading ? '...' : analyticsData.uniqueVisitors.toLocaleString()}</div>
+                  <div className="overview-metric-value">{analyticsLoading ? '...' : (analyticsData.uniqueVisitors?.toLocaleString() ?? 'Unavailable')}</div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
                     <span className="overview-metric-trend neutral">Privacy-Safe</span>
                   </div>
@@ -3956,23 +3579,13 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                         />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">Date *</label>
+                        <label className="form-label">Start date and time (PKT) *</label>
                         <input
                           type="datetime-local"
                           className="form-input"
                           required
                           value={sessionForm.scheduled_at}
                           onChange={(e) => setSessionForm({ ...sessionForm, scheduled_at: e.target.value })}
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label className="form-label">Time</label>
-                        <input
-                          type="text"
-                          className="form-input"
-                          placeholder="e.g. 7:00 PM PKT"
-                          value={sessionForm.time}
-                          onChange={(e) => setSessionForm({ ...sessionForm, time: e.target.value })}
                         />
                       </div>
                       <div className="form-group">
@@ -5701,7 +5314,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
               </div>
 
               <div className="admin-section-grid">
-                {['home', 'about', 'sessions', 'team', 'apply', 'contact'].map(page => (
+                {['home', 'about', 'sessions', 'team', 'apply', 'contact', 'blog', 'assistant', 'verify'].map(page => (
                   <div className="admin-box" key={page}>
                     <div className="admin-box-title" style={{ textTransform: 'capitalize' }}>{page} Page SEO</div>
                     <div className="form-group">
@@ -5944,7 +5557,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                     The <code>public.certificates</code> table was not detected in your Supabase database schema cache. You can attempt automatic initialization if database credentials are set, or view and copy the SQL schema script to run manually in your Supabase SQL Editor.
                   </p>
                   <div style={{ display: 'flex', gap: '10px' }}>
-                    <button type="button" className="btn" style={{ background: '#991b1b', color: '#fff' }} onClick={handleRunAutoSetup}>
+                    <button type="button" disabled={!activeUserPermissions?.isMaster} className="btn" style={{ background: '#991b1b', color: '#fff' }} onClick={handleRunAutoSetup}>
                       Attempt Auto-Setup
                     </button>
                     <button type="button" className="btn btn-outline" style={{ border: '1px solid #991b1b', color: '#991b1b' }} onClick={() => setShowSqlModal(true)}>
@@ -6154,18 +5767,15 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                       className="form-input"
                       rows={7}
                       value={pasteText}
-                      onChange={e => setPasteText(e.target.value)}
+                      onChange={e => handlePasteImport(e.target.value)}
                       placeholder={'Paste anything — emails, a list of names + emails, a copied spreadsheet, an email thread, etc.\n\nExamples:\n  John Doe <john@example.com>\n  jane@example.com, Jane Smith\n  Name\t\tEmail\n  Ali Hassan\tali@gmail.com'}
                       style={{ fontFamily: 'monospace', fontSize: '0.82rem', resize: 'vertical' }}
                     />
-                    <button
-                      type="button"
-                      className="btn btn-accent"
-                      style={{ marginTop: '10px' }}
-                      onClick={handlePasteImport}
-                    >
-                      ✨ Extract Names &amp; Emails
-                    </button>
+                    <p role="status" style={{ marginTop: '8px', fontSize: '0.82rem' }}>
+                      {parsedAttendees.length
+                        ? `${parsedAttendees.length} attendee${parsedAttendees.length === 1 ? '' : 's'} detected. Review names and emails below.`
+                        : pasteText.trim() ? 'No email addresses detected yet.' : 'Names and emails are detected as you paste.'}
+                    </p>
                   </div>
                 )}
 
@@ -6646,8 +6256,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                             style={{ fontSize: '0.78rem', padding: '5px 12px', background: '#fee2e2', color: '#991b1b', border: '1px solid #fca5a5' }}
                             onClick={async () => {
                               if (window.confirm(`Remove user ${u.email}?`)) {
-                                const nextUsers = customUsers.filter(c => c.id !== u.id);
-                                const ok = await saveCustomUsers(nextUsers);
+                                const ok = await saveCustomUser(u, true);
                                 if (ok !== false) {
                                   triggerNotification('User removed successfully.', 'success');
                                 }
@@ -6816,9 +6425,10 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Login Password *</label>
+                <label className="form-label">{editingUser.linked ? 'New password (optional)' : 'Login password *'}</label>
                 <input
-                  type="text"
+                  type="password"
+                  autoComplete="new-password"
                   className="form-input"
                   value={editingUser.password || ''}
                   onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
@@ -6874,33 +6484,11 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
               <button
                 className="btn btn-accent"
                 onClick={async () => {
-                  if (!editingUser.email || !editingUser.password) {
-                    triggerNotification('Email and password are required.', 'error');
-                    return;
+                  const ok = await saveCustomUser(editingUser);
+                  if (ok) {
+                    setEditingUser(null);
+                    triggerNotification('Restricted account saved.');
                   }
-                  if (editingUser.isNew) {
-                    const newUser = {
-                      id: `usr-${Date.now()}`,
-                      email: editingUser.email.trim(),
-                      password: editingUser.password.trim(),
-                      name: editingUser.name || '',
-                      allowedPages: editingUser.allowedPages || []
-                    };
-                    const ok = await saveCustomUsers([...customUsers, newUser]);
-                    if (ok !== false) {
-                      triggerNotification(`Restricted user "${newUser.name || newUser.email}" created.`, 'success');
-                    }
-                  } else {
-                    const updated = customUsers.map(u => u.id === editingUser.id
-                      ? { ...u, email: editingUser.email.trim(), password: editingUser.password.trim(), name: editingUser.name || '', allowedPages: editingUser.allowedPages || [] }
-                      : u
-                    );
-                    const ok = await saveCustomUsers(updated);
-                    if (ok !== false) {
-                      triggerNotification('User updated successfully.', 'success');
-                    }
-                  }
-                  setEditingUser(null);
                 }}
               >
                 {editingUser.isNew ? 'Create User' : 'Save Changes'}

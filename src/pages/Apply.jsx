@@ -119,7 +119,13 @@ function Apply({ data, submitApplication }) {
     };
 
     // 1. Save to CMS Submissions database
-    await submitApplication(newApplication);
+    try {
+      await submitApplication(newApplication);
+    } catch (error) {
+      setErrors(previous => ({ ...previous, submit: error.message || 'Could not save your application.' }));
+      setIsSubmitting(false);
+      return;
+    }
 
     // 2. Trigger Email Notification if Web3Forms Key exists
     if (admin.web3formsKey) {
@@ -292,7 +298,8 @@ function Apply({ data, submitApplication }) {
                 (Application saved to dashboard. Email notification failed. No action needed.)
               </p>
             )}
-            <button onClick={() => setIsSuccess(false)} className="btn btn-outline" style={{ marginTop: '10px' }}>
+            {errors.submit && <p role="alert">{errors.submit}</p>}
+              <button onClick={() => setIsSuccess(false)} className="btn btn-outline" style={{ marginTop: '10px' }}>
               Submit Another Application
             </button>
           </div>

@@ -1,5 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useId } from 'react';
 import '../components/RichTextEditor.css';
+import '../components/BlogList.css';
+import { BookOpenIcon } from '../components/Icons';
+import DOMPurify from 'dompurify';
 
 // ─── Safe Date Formatter ──────────────────────────────────────────────────────
 function formatDate(dateVal) {
@@ -71,7 +74,25 @@ function convertLegacyMarkdownToHtml(text) {
 function renderContent(text) {
   if (!text) return null;
   const contentStr = typeof text === 'string' ? text : String(text);
-  const formattedHtml = convertLegacyMarkdownToHtml(contentStr);
+  const clean = DOMPurify.sanitize(convertLegacyMarkdownToHtml(contentStr), {
+    RETURN_DOM_FRAGMENT: true,
+    ADD_TAGS: ['iframe'],
+    FORBID_ATTR: ['srcdoc']
+  });
+  clean.querySelectorAll('iframe').forEach(frame => {
+    let url;
+    try { url = new URL(frame.getAttribute('src')); } catch {}
+    if (url?.protocol === 'https:' &&
+        ['www.youtube.com', 'www.youtube-nocookie.com', 'player.vimeo.com'].includes(url.hostname)) {
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+      frame.setAttribute('loading', 'lazy');
+    } else {
+      frame.remove();
+    }
+  });
+  const container = document.createElement('div');
+  container.appendChild(clean);
+  const formattedHtml = container.innerHTML;
 
   return (
     <div
@@ -414,9 +435,9 @@ function BlogList({ blogs = [], navigateTo }) {
     setCurrentPage(1);
   }, [search]);
 
-  const filtered = (blogs || []).filter(b => {
+  const q = search.trim().toLowerCase();
+  const filtered = blogs.filter(b => {
     if (!b) return false;
-    const q = search.toLowerCase();
     return (
       (b.title || '').toLowerCase().includes(q) ||
       (b.author || '').toLowerCase().includes(q) ||
@@ -425,258 +446,114 @@ function BlogList({ blogs = [], navigateTo }) {
   });
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / POSTS_PER_PAGE));
-  const paginatedBlogs = filtered.slice(
-    (currentPage - 1) * POSTS_PER_PAGE,
-    currentPage * POSTS_PER_PAGE
-  );
+  const page = Math.min(currentPage, totalPages);
+  const paginatedBlogs = filtered.slice((page - 1) * POSTS_PER_PAGE, page * POSTS_PER_PAGE);
+
+  function goToPage(nextPage) {
+    setCurrentPage(nextPage);
+    document.querySelector('.article-library-heading')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
 
   return (
-    <div style={{ minHeight: '80vh' }}>
-      {/* Hero */}
-      <section style={{
-        background: 'linear-gradient(135deg, var(--primary-dark) 0%, #1a2840 100%)',
-        padding: '36px 20px 28px',
-        borderBottom: '3px solid var(--accent-color)'
-      }}>
-        <div className="container" style={{ textAlign: 'center' }}>
-          <span style={{
-            display: 'inline-block', marginBottom: '8px',
-            padding: '4px 12px', borderRadius: '20px', fontSize: '0.72rem',
-            fontWeight: '700', letterSpacing: '1px',
-            background: 'rgba(201,168,76,0.15)', border: '1px solid rgba(201,168,76,0.35)',
-            color: 'var(--accent-color)'
-          }}>INTELLECT CIRCLE BLOG</span>
-          <h1 style={{
-            fontSize: 'clamp(1.5rem, 3.5vw, 2.1rem)', color: 'white', margin: '0 0 8px',
-            fontFamily: 'var(--font-serif)', lineHeight: '1.2'
-          }}>Articles &amp; Session Recaps</h1>
-          <p style={{ color: 'rgba(255,255,255,0.65)', maxWidth: '560px', margin: '0 auto 18px', lineHeight: '1.5', fontSize: '0.9rem' }}>
-            Deep-dive written recaps of our community sessions, expert analyses, and intellectual discussions.
-          </p>
-
-          {/* Search Bar */}
-          <div style={{ maxWidth: '480px', margin: '0 auto', position: 'relative' }}>
-            <svg
-              style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', opacity: 0.5 }}
-              width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"
-            >
-              <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+    <div className="article-library">
+      <section className="article-library-hero">
+        <div className="container">
+          <h1>Articles &amp; Session Recaps</h1>
+          <p>Explore ideas and takeaways from Intellect Circle sessions.</p>
+          <div className="article-search" role="search">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" />
             </svg>
             <input
-              type="text"
-              placeholder="Search by title, author, or topic…"
+              type="search"
+              aria-label="Search articles"
+              placeholder="Search by title, author, or topic"
               value={search}
-              onChange={e => setSearch(e.target.value)}
-              style={{
-                width: '100%', padding: '10px 18px 10px 44px', boxSizing: 'border-box',
-                borderRadius: '32px', border: '1px solid rgba(255,255,255,0.2)',
-                background: 'rgba(255,255,255,0.1)', color: 'white',
-                fontSize: '0.9rem', outline: 'none',
-                backdropFilter: 'blur(8px)', transition: 'border-color 0.2s'
-              }}
-              onFocus={e => e.target.style.borderColor = 'var(--accent-color)'}
-              onBlur={e => e.target.style.borderColor = 'rgba(255,255,255,0.2)'}
+              onChange={event => setSearch(event.target.value)}
             />
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                style={{
-                  position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)',
-                  background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)',
-                  cursor: 'pointer', fontSize: '1.2rem', lineHeight: 1, padding: '4px'
-                }}
-              >&times;</button>
-            )}
+            {search && <button type="button" aria-label="Clear article search" onClick={() => setSearch('')}>×</button>}
           </div>
-          {search && (
-            <p style={{ marginTop: '8px', color: 'rgba(255,255,255,0.5)', fontSize: '0.8rem' }}>
-              {filtered.length} result{filtered.length !== 1 ? 's' : ''} for "{search}"
-            </p>
-          )}
         </div>
       </section>
 
-      {/* Cards Grid */}
-      <section style={{ padding: '56px 20px 80px', background: 'var(--primary-light)' }}>
-        <div className="container">
-          {paginatedBlogs.length > 0 ? (
-            <>
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(340px, 100%), 1fr))',
-                gap: '28px',
-                marginBottom: '40px'
-              }}>
-                {paginatedBlogs.map((blog, idx) => (
-                  <BlogCard key={blog.id || idx} blog={blog} navigateTo={navigateTo} />
-                ))}
-              </div>
-
-              {/* Pagination Controls */}
-              {totalPages > 1 && (
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  gap: '8px',
-                  marginTop: '40px'
-                }}>
-                  <button
-                    disabled={currentPage === 1}
-                    onClick={() => {
-                      setCurrentPage(prev => Math.max(prev - 1, 1));
-                      window.scrollTo(0, 300);
-                    }}
-                    style={{
-                      padding: '10px 16px',
-                      borderRadius: '24px',
-                      border: '1px solid var(--border-color)',
-                      background: 'white',
-                      cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
-                      opacity: currentPage === 1 ? 0.5 : 1,
-                      fontSize: '0.9rem',
-                      fontWeight: '600',
-                      color: 'var(--primary-dark)',
-                      transition: 'all 0.2s'
-                    }}
-                  >
-                    &larr; Prev
-                  </button>
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                    <button
-                      key={page}
-                      onClick={() => {
-                        setCurrentPage(page);
-                        window.scrollTo(0, 300);
-                      }}
-                      style={{
-                        width: '40px',
-                        height: '40px',
-                        borderRadius: '50%',
-                        border: '1px solid',
-                        borderColor: currentPage === page ? 'var(--accent-color)' : 'var(--border-color)',
-                        background: currentPage === page ? 'var(--accent-color)' : 'white',
-                        color: currentPage === page ? 'white' : 'var(--primary-dark)',
-                        cursor: 'pointer',
-                        fontSize: '0.9rem',
-                        fontWeight: '600',
-                        transition: 'all 0.2s'
-                      }}
-                    >
-                      {page}
-                    </button>
-                  ))}
-                  <button
-                    disabled={currentPage === totalPages}
-                    onClick={() => {
-                      setCurrentPage(prev => Math.min(prev + 1, totalPages));
-                      window.scrollTo(0, 300);
-                    }}
-                    style={{
-                      padding: '10px 16px',
-                      borderRadius: '24px',
-                      border: '1px solid var(--border-color)',
-                      background: 'white',
-                      cursor: currentPage === totalPages ? 'not-allowed' : 'pointer',
-                      opacity: currentPage === totalPages ? 0.5 : 1,
-                      fontSize: '0.9rem',
-                      fontWeight: '600',
-                      color: 'var(--primary-dark)',
-                      transition: 'all 0.2s'
-                    }}
-                  >
-                    Next &rarr;
-                  </button>
-                </div>
-              )}
-            </>
-          ) : (
-            <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--text-muted)' }}>
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginBottom: '16px', opacity: 0.3 }}>
-                <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <h3 style={{ marginBottom: '8px', color: 'var(--primary-dark)' }}>No articles found</h3>
-              <p style={{ fontSize: '0.9rem' }}>Try a different keyword or <button onClick={() => setSearch('')} style={{ background: 'none', border: 'none', color: 'var(--accent-color)', cursor: 'pointer', fontWeight: '600' }}>clear the search</button>.</p>
-            </div>
-          )}
+      <section className="article-library-content container" aria-label="Articles">
+        <div className="article-library-heading">
+          <h2>{q ? 'Search results' : 'Latest articles'}</h2>
+          <p aria-live="polite">{filtered.length} {filtered.length === 1 ? 'article' : 'articles'}</p>
         </div>
+
+        {paginatedBlogs.length > 0 ? (
+          <div className="article-library-grid">
+            {paginatedBlogs.map(blog => (
+              <BlogCard key={blog.id} blog={blog} navigateTo={navigateTo} />
+            ))}
+          </div>
+        ) : (
+          <div className="article-library-empty">
+            <h3>{q ? 'No matching articles' : 'No articles published yet'}</h3>
+            {q && <button type="button" className="btn btn-outline" onClick={() => setSearch('')}>Clear search</button>}
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <nav className="article-library-pagination" aria-label="Article pages">
+            <button
+              type="button"
+              disabled={page === 1}
+              onClick={() => goToPage(page - 1)}
+            >← Previous</button>
+            <span aria-live="polite">Page {page} of {totalPages}</span>
+            <button
+              type="button"
+              disabled={page === totalPages}
+              onClick={() => goToPage(page + 1)}
+            >Next →</button>
+          </nav>
+        )}
       </section>
     </div>
   );
 }
 
+function BlogCover({ src }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="article-tile-cover" aria-hidden="true">
+      {src && !failed
+        ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        : <BookOpenIcon />}
+    </div>
+  );
+}
+
 function BlogCard({ blog, navigateTo }) {
-  const [hovered, setHovered] = useState(false);
-  if (!blog) return null;
+  const titleId = useId();
+  const publication = blog.publishedAt || blog.published_at;
+  const date = blog.date || formatDate(publication);
+  const author = blog.author || 'Intellect Circle';
+  const excerpt = stripHtml(blog.excerpt || blog.summary);
+  const cover = blog.cover_image || blog.coverImage || '';
 
-  const dateStr = blog.date || formatDate(blog.publishedAt || blog.published_at);
-  const title = blog.title || 'Untitled Article';
-  const author = blog.author || 'Intellect Circle Member';
-  const excerpt = blog.excerpt || blog.summary || '';
-
-  const coverImg = blog.cover_image || blog.coverImage || '';
+  const openArticle = (event) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateTo('blog', blog.id);
+  };
 
   return (
-    <article
-      onClick={() => navigateTo('blog', blog.id)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        background: 'white',
-        borderRadius: '16px',
-        border: `1px solid ${hovered ? 'var(--accent-color)' : 'var(--border-color)'}`,
-        padding: '28px',
-        cursor: 'pointer',
-        transition: 'transform 0.2s, box-shadow 0.2s, border-color 0.2s',
-        transform: hovered ? 'translateY(-4px)' : 'translateY(0)',
-        boxShadow: hovered ? '0 12px 40px rgba(0,0,0,0.12)' : '0 2px 8px rgba(0,0,0,0.04)',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden'
-      }}
-    >
-      {coverImg && (
-        <div style={{ width: 'calc(100% + 56px)', height: '180px', margin: '-28px -28px 18px -28px', overflow: 'hidden', borderBottom: '1px solid var(--border-color)' }}>
-          <img src={coverImg} alt={title} style={{ width: '100%', height: '100%', objectFit: 'cover', transition: 'transform 0.3s ease' }} />
+    <article className="article-tile">
+      <a href={`/blog/${encodeURIComponent(blog.id)}`} aria-labelledby={titleId} onClick={openArticle}>
+        <BlogCover key={cover} src={cover} />
+        <div className="article-tile-body">
+          {date && <time dateTime={publication || undefined}>{date}</time>}
+          <h3 id={titleId}>{blog.title || 'Untitled Article'}</h3>
+          {excerpt && <p>{excerpt}</p>}
+          <div className="article-tile-footer">
+            <span>{author}</span>
+            <span className="article-tile-action" aria-hidden="true">Read article <span>→</span></span>
+          </div>
         </div>
-      )}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
-        <span style={{
-          padding: '4px 12px', borderRadius: '20px', fontSize: '0.72rem', fontWeight: '700', letterSpacing: '0.5px',
-          background: 'var(--accent-light)', color: 'var(--accent-color)',
-          border: '1px solid rgba(201,168,76,0.3)'
-        }}>RECAP</span>
-        {dateStr && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{dateStr}</span>}
-      </div>
-
-      <h2 style={{
-        fontSize: '1.12rem', margin: '0 0 12px',
-        lineHeight: '1.45', fontFamily: 'var(--font-serif)',
-        transition: 'color 0.2s',
-        color: hovered ? 'var(--accent-color)' : 'var(--primary-dark)'
-      }}>{title}</h2>
-
-      <p style={{
-        fontSize: '0.88rem', color: 'var(--text-muted)', lineHeight: '1.65',
-        margin: '0 0 20px', flex: 1,
-        display: '-webkit-box', WebkitLineClamp: 3,
-        WebkitBoxOrient: 'vertical', overflow: 'hidden'
-      }}>{excerpt}</p>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '16px', marginTop: 'auto' }}>
-        <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-          By <strong style={{ color: 'var(--primary-dark)' }}>{author}</strong>
-        </span>
-        <span style={{
-          fontSize: '0.82rem', fontWeight: '600', color: 'var(--accent-color)',
-          display: 'flex', alignItems: 'center', gap: '4px'
-        }}>
-          Read article
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ transform: hovered ? 'translateX(3px)' : 'translateX(0)', transition: 'transform 0.2s' }}>
-            <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
-          </svg>
-        </span>
-      </div>
+      </a>
     </article>
   );
 }

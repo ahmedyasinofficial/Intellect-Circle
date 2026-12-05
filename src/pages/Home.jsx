@@ -1,3 +1,4 @@
+import { isUpcomingSession, sortPublicSessions } from '../../lib/sessions.js'
 import React, { useState, useEffect, useRef } from 'react'
 import StatCounter from '../components/StatCounter'
 import logoImage from '../assets/logo.png'
@@ -202,7 +203,9 @@ function Home({ data, navigateTo }) {
 
   // Find featured session
   const sessions = data.sessions || [];
-  const featuredSession = sessions.find(s => s.id === home.featuredSessionId) || sessions[0] || {};
+  const { upcoming, archive } = sortPublicSessions(sessions);
+  const featuredSession = upcoming[0] || archive.find(session => session.status !== 'cancelled') || {};
+  const featuredUpcoming = isUpcomingSession(featuredSession);
 
   // Pillar icons
   const pillarIcons = {
@@ -327,7 +330,7 @@ function Home({ data, navigateTo }) {
               </div>
               <div className="featured-info">
                 <span className="session-badge">
-                  {featuredSession.isUpcoming ? 'Upcoming Session' : 'Past Archive Recap'}
+                  {featuredUpcoming ? 'Upcoming Session' : 'Past Archive Recap'}
                 </span>
                 <h3>{featuredSession.title}</h3>
                 <p>{featuredSession.summary}</p>
@@ -348,9 +351,9 @@ function Home({ data, navigateTo }) {
                 </div>
 
                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '20px' }}>
-                  <button 
+                  {featuredUpcoming && <button
                     type="button"
-                    onClick={() => setRegisterModalSession(featuredSession)} 
+                    onClick={() => { if (isUpcomingSession(featuredSession)) setRegisterModalSession(featuredSession); }}
                     className="btn btn-accent"
                     style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                   >
@@ -361,7 +364,7 @@ function Home({ data, navigateTo }) {
                       <line x1="22" x2="16" y1="11" y2="11" />
                     </svg>
                     Register Now
-                  </button>
+                  </button>}
 
                   {(featuredSession.googleMeetLink || featuredSession.meetLink) && (
                     <a 

@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
+import { canAccess, getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
 
 async function handleSetupDb(req, res) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -65,12 +65,9 @@ ALTER TABLE public.certificates ENABLE ROW LEVEL SECURITY;
 
 -- 4. Create RLS Policies
 DROP POLICY IF EXISTS "Allow anonymous read access to certificates" ON public.certificates;
-CREATE POLICY "Allow anonymous read access to certificates" ON public.certificates
-    FOR SELECT USING (true);
-
 DROP POLICY IF EXISTS "Allow authenticated admins full access to certificates" ON public.certificates;
-CREATE POLICY "Allow authenticated admins full access to certificates" ON public.certificates
-    FOR ALL USING (true);
+REVOKE ALL ON public.certificates FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.certificates TO service_role;
 
 -- 5. Add columns to submissions for welcome email if they don't exist
 ALTER TABLE public.submissions ADD COLUMN IF NOT EXISTS welcome_email_status TEXT DEFAULT 'pending';
@@ -164,24 +161,29 @@ export default async function handler(req, res) {
   const { action } = req.query || {};
   const url = req.url || '';
 
-  // 1. Setup DB endpoint route (/api/setup-db)
+  const user = await getAuthenticatedUser(req).catch(() => null);
+  if (!user) return res.status(401).json({ error: 'Admin sign-in is required.' });
+
   if (action === 'setup-db' || url.includes('/api/setup-db')) {
+    if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
+    if (!(req.method === 'GET' ? canAccess(user, 'certificates') : user.isMaster)) {
+      return res.status(403).json({ error: 'Permission required.' });
+    }
     return handleSetupDb(req, res);
   }
+  if (req.method !== 'POST') return res.status(405).end();
 
-  // 2. Standard Settings API route
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
-  let user;
-  try {
-    user = await getAuthenticatedUser(req);
-    if (!user) {
-      return res.status(401).json({ error: 'Unauthorized admin user session required.' });
-    }
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
+  const { admin, home, about, contact, seo } = req.body || {};
+  const requirements = [
+    [admin && Object.keys(admin).some(key => key.startsWith('cert_') || key.endsWith('SignatureUrl')), ['certificates', 'system']],
+    [admin && Object.keys(admin).some(key => !key.startsWith('cert_') && !key.endsWith('SignatureUrl')), ['system']],
+    [home?.stats, ['stats']],
+    [about || (home && Object.keys(home).some(key => key !== 'stats')), ['content_website']],
+    [contact, ['contact']],
+    [seo, ['seo']]
+  ];
+  if (requirements.some(([section, pages]) => section && !pages.some(page => canAccess(user, page)))) {
+    return res.status(403).json({ error: 'Permission required for these settings.' });
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -427,7 +429,7 @@ export default async function handler(req, res) {
 
     if (payload.seo) {
       for (const [key, s] of Object.entries(payload.seo)) {
-        await supabase.from('seo_settings').upsert({
+        const { error } = await supabase.from('seo_settings').upsert({
           page_key: key,
           title: s.title,
           description: s.description,
@@ -436,6 +438,7 @@ export default async function handler(req, res) {
           favicon: s.favicon,
           canonical_url: s.canonicalUrl
         });
+        if (error) throw error;
       }
     }
 

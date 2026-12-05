@@ -62,7 +62,13 @@ function Contact({ data, submitContact }) {
     };
 
     // 1. Save to CMS database
-    await submitContact(newContactMessage);
+    try {
+      await submitContact(newContactMessage);
+    } catch (error) {
+      setErrors(previous => ({ ...previous, submit: error.message || 'Could not save your message.' }));
+      setIsSubmitting(false);
+      return;
+    }
 
     // 2. Relay via Web3Forms
     if (admin.web3formsKey) {
@@ -224,7 +230,8 @@ function Contact({ data, submitContact }) {
                   </p>
                 )}
                 <div style={{ textAlign: 'center', marginTop: '15px' }}>
-                  <button onClick={() => setIsSuccess(false)} className="btn btn-outline">
+                  {errors.submit && <p role="alert">{errors.submit}</p>}
+              <button onClick={() => setIsSuccess(false)} className="btn btn-outline">
                     Send Another Message
                   </button>
                 </div>

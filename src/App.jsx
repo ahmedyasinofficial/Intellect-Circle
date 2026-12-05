@@ -1,41 +1,52 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import Header from './components/Header'
 import Footer from './components/Footer'
 import WebsiteChatbot from './components/WebsiteChatbot'
 import Home from './pages/Home'
-import About from './pages/About'
-import Sessions from './pages/Sessions'
-import Team from './pages/Team'
-import Apply from './pages/Apply'
-import Contact from './pages/Contact'
-import Admin from './pages/Admin'
-import Verify from './pages/Verify'
-import Blog from './pages/Blog'
-import Assistant from './pages/Assistant'
 import defaultData from './data.json'
-import { supabase, isSupabaseConfigured } from './supabase'
+import { pageMetadata } from '../lib/site-seo.js'
+
+const About = lazy(() => import('./pages/About'));
+const Sessions = lazy(() => import('./pages/Sessions'));
+const Team = lazy(() => import('./pages/Team'));
+const Apply = lazy(() => import('./pages/Apply'));
+const Contact = lazy(() => import('./pages/Contact'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Verify = lazy(() => import('./pages/Verify'));
+const Blog = lazy(() => import('./pages/Blog'));
+const Assistant = lazy(() => import('./pages/Assistant'));
+
+async function submitForm(action, body, token) {
+  const response = await fetch(`/api/submissions?action=${action}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token && { Authorization: `Bearer ${token}` })
+    },
+    body: JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (!response.ok || !result.success) throw new Error(result.error || 'Unable to save the form.');
+}
 
 function App() {
   // 1. Data State (CMS Database)
-  const DATA_VERSION = 'v3'; // Increment this to bust stale/corrupt localStorage cache
+  const DATA_VERSION = 'v4'; // Increment this to bust stale/corrupt localStorage cache
   const [data, setData] = useState(() => {
-    const local = localStorage.getItem('ic_website_data');
-    const cachedVersion = localStorage.getItem('ic_data_version');
-    if (local && cachedVersion === DATA_VERSION) {
-      try {
-        const parsed = JSON.parse(local);
-        // Don't load submissions from localStorage - always fetch fresh from API
-        delete parsed.submissions;
-        return parsed;
-      } catch (e) {
-        console.error('Failed to parse cached local data, resetting to defaults.', e);
+    try {
+      localStorage.removeItem('ic_admin_custom_users');
+      localStorage.removeItem('ic_admin_active_user_perms');
+      sessionStorage.removeItem('ic_admin_logged_in');
+      if (localStorage.getItem('ic_data_version') === DATA_VERSION) {
+        const cached = JSON.parse(localStorage.getItem('ic_website_data'));
+        if (cached) return cached;
       }
-    }
-    // Clear stale/corrupt cache and reset to clean defaults
-    localStorage.removeItem('ic_website_data');
-    localStorage.setItem('ic_data_version', DATA_VERSION);
+      localStorage.removeItem('ic_website_data');
+      localStorage.setItem('ic_data_version', DATA_VERSION);
+    } catch {}
     return defaultData;
   });
+  const [adminData, setAdminData] = useState(null);
 
   // 2. On mount: fetch latest data from database via API
   useEffect(() => {
@@ -121,15 +132,12 @@ function App() {
     };
 
     observeAll();
-    // Re-run after React renders new page content or async cloud data
-    const timer1 = setTimeout(observeAll, 60);
-    const timer2 = setTimeout(observeAll, 250);
-    const timer3 = setTimeout(observeAll, 600);
+    const content = document.querySelector('.main-content-area');
+    const changes = new MutationObserver(observeAll);
+    if (content) changes.observe(content, { childList: true, subtree: true });
 
     return () => {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
+      changes.disconnect();
       observer.disconnect();
     };
   }, [currentPage, data]);
@@ -189,24 +197,28 @@ function App() {
     }
   }, []);
 
-  // Log page views to analytics API
+  const lastTrackedPage = useRef('');
   useEffect(() => {
-    const logPageView = async () => {
-      try {
-        await fetch('/api/analytics', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            path: window.location.pathname,
-            referrer: document.referrer || ''
-          })
-        });
-      } catch (err) {
-        console.warn('[Analytics] Failed to log page view:', err);
-      }
-    };
-    logPageView();
-  }, [currentPage]);
+    const path = currentPage === 'home' ? '/'
+      : currentPage === 'team' ? '/hierarchy'
+      : currentPage === 'blog' && blogPostId ? `/blog/${blogPostId}`
+      : `/${currentPage}`;
+    if (lastTrackedPage.current === path) return;
+    lastTrackedPage.current = path;
+    if (currentPage === 'admin') return;
+
+    let visitorId;
+    try {
+      visitorId = localStorage.getItem('ic_analytics_visitor') || crypto.randomUUID();
+      localStorage.setItem('ic_analytics_visitor', visitorId);
+    } catch {}
+    fetch('/api/analytics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({ path, visitorId })
+    }).catch(() => {});
+  }, [currentPage, blogPostId]);
 
   // Inject Vercel Web Analytics script in production
   useEffect(() => {
@@ -218,203 +230,61 @@ function App() {
     }
   }, []);
 
-  // 4. SEO Dynamic Update
   useEffect(() => {
-    if (!data || !data.seo) return;
-    const pageSeo = data.seo[currentPage] || data.seo.home;
-    if (pageSeo) {
-      document.title = pageSeo.title;
-      
-      let metaDesc = document.querySelector('meta[name="description"]');
-      if (!metaDesc) {
-        metaDesc = document.createElement('meta');
-        metaDesc.setAttribute('name', 'description');
-        document.head.appendChild(metaDesc);
-      }
-      metaDesc.setAttribute('content', pageSeo.description);
+    const article = currentPage === 'blog' ? data.blog?.find(post => String(post.id) === blogPostId) : null;
+    const metadata = pageMetadata(currentPage, data.seo, article);
+    document.title = currentPage === 'admin' ? 'Admin | Intellect Circle' : metadata.title;
 
-      // Dynamic Canonical URL
-      let canonical = document.querySelector('link[rel="canonical"]');
-      if (!canonical) {
-        canonical = document.createElement('link');
-        canonical.setAttribute('rel', 'canonical');
-        document.head.appendChild(canonical);
+    function updateTag(tag, key, name, field, value) {
+      let element = document.head.querySelector(`${tag}[${key}="${name}"]`);
+      if (!element) {
+        element = document.createElement(tag);
+        element.setAttribute(key, name);
+        document.head.appendChild(element);
       }
-      const cleanPath = currentPage === 'home' ? '' : currentPage === 'team' ? 'hierarchy' : currentPage;
-      canonical.setAttribute('href', `https://intellectcircle.dpdns.org/${cleanPath}`);
+      element.setAttribute(field, value);
     }
-  }, [currentPage, data]);
 
-  // 5. Save Configuration Database
-  const saveDatabase = async (updatedData) => {
-    setData(updatedData);
-    // Cache config only (not submissions) in localStorage
-    const toCache = { ...updatedData };
-    delete toCache.submissions;
-    localStorage.setItem('ic_website_data', JSON.stringify(toCache));
-    localStorage.setItem('ic_data_version', DATA_VERSION);
-
-    // Get auth token if available (Supabase session or custom user)
-    let authToken = null;
-    try {
-      if (supabase) {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) authToken = session.access_token;
-      }
-      if (!authToken) {
-        const stored = localStorage.getItem('ic_admin_active_user_perms');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed && parsed.userEmail) {
-            authToken = 'custom-token-' + (parsed.userEmail || 'restricted');
-          }
-        }
-      }
-    } catch {}
-
-    try {
-      const response = await fetch('/api/settings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken && { 'Authorization': `Bearer ${authToken}` })
-        },
-        body: JSON.stringify(updatedData),
-      });
-      const resJson = await response.json();
-      if (!resJson.success) {
-        console.error('Failed to write changes to cloud database:', resJson.error);
-      } else {
-        console.log('CMS changes successfully saved to cloud database.');
-      }
-    } catch (err) {
-      console.error('API connection failed during cloud database save:', err);
-    }
-  };
-
-  // 5b. Refresh data from backend (used by Admin to get fresh submissions)
-  const refreshData = (freshData) => {
-    if (freshData) {
-      setData(freshData);
-      try {
-        localStorage.setItem('ic_website_data', JSON.stringify(freshData));
-      } catch {}
-    }
-  };
-
-  // 6. Submissions Handlers
-  const submitApplication = async (newApplication) => {
-    setData(prev => {
-      const updated = { ...prev };
-      if (!updated.submissions) updated.submissions = { applications: [], contacts: [] };
-      if (!updated.submissions.applications) updated.submissions.applications = [];
-      updated.submissions.applications.unshift(newApplication);
-      localStorage.setItem('ic_website_data', JSON.stringify(updated));
-      return updated;
+    updateTag('meta', 'name', 'description', 'content', metadata.description);
+    updateTag('meta', 'name', 'robots', 'content', currentPage === 'admin' || (blogPostId && currentPage === 'blog' && !article) ? 'noindex' : 'index,follow');
+    updateTag('link', 'rel', 'canonical', 'href', metadata.canonical);
+    updateTag('link', 'rel', 'icon', 'href', metadata.favicon);
+    const social = { title: metadata.title, description: metadata.description, image: metadata.image };
+    Object.entries(social).forEach(([key, value]) => {
+      updateTag('meta', 'property', `og:${key}`, 'content', value);
+      updateTag('meta', 'name', `twitter:${key}`, 'content', value);
     });
+    updateTag('meta', 'property', 'og:url', 'content', metadata.canonical);
+    updateTag('meta', 'property', 'og:type', 'content', metadata.type);
+    updateTag('meta', 'name', 'twitter:card', 'content', 'summary_large_image');
+  }, [currentPage, blogPostId, data.seo, data.blog]);
 
-    try {
-      const response = await fetch('/api/submissions?action=submit-application', {
+  const saveDatabase = async (patch, { persist = true } = {}) => {
+    if (persist) {
+      const { supabase } = await import('./supabase');
+      const { data: { session } } = await supabase.auth.getSession();
+      const result = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newApplication)
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify(patch)
       });
-      const resJson = await response.json();
-      if (!resJson.success) {
-        console.error('Failed to save application to cloud database:', resJson.error);
-      }
-    } catch (err) {
-      console.error('API connection failed during application submit:', err);
+      if (!result.ok) throw new Error((await result.json()).error || 'Could not save settings.');
     }
+    setAdminData(previous => ({ ...(previous || data), ...patch }));
   };
 
-  const submitContact = async (newContact) => {
-    setData(prev => {
-      const updated = { ...prev };
-      if (!updated.submissions) updated.submissions = { applications: [], contacts: [] };
-      if (!updated.submissions.contacts) updated.submissions.contacts = [];
-      updated.submissions.contacts.unshift(newContact);
-      localStorage.setItem('ic_website_data', JSON.stringify(updated));
-      return updated;
-    });
+  const submitApplication = (application) => submitForm('submit-application', application);
+  const submitContact = (contact) => submitForm('submit-contact', contact);
 
-    try {
-      const response = await fetch('/api/submissions?action=submit-contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newContact)
-      });
-      const resJson = await response.json();
-      if (!resJson.success) {
-        console.error('Failed to save contact inquiry to cloud database:', resJson.error);
-      }
-    } catch (err) {
-      console.error('API connection failed during contact submit:', err);
-    }
-  };
-
-  const deleteSubmission = async (type, id) => {
-    setData(prev => {
-      const updated = { ...prev };
-      if (updated.submissions && updated.submissions[type]) {
-        updated.submissions[type] = updated.submissions[type].filter(s => s.id !== id);
-        localStorage.setItem('ic_website_data', JSON.stringify(updated));
-      }
-      return updated;
-    });
-
-    try {
-      const response = await fetch('/api/submissions?action=delete-submission', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id })
-      });
-      const resJson = await response.json();
-      if (!resJson.success) {
-        console.error('Failed to delete submission from cloud database:', resJson.error);
-      }
-    } catch (err) {
-      console.error('API connection failed during submission delete:', err);
-    }
-  };
-
-  // 7. Admin Authentication State
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(() => {
-    const isSessionActive = sessionStorage.getItem('ic_admin_logged_in') === 'true';
-    const hasCustomPerms = !!localStorage.getItem('ic_admin_active_user_perms');
-    return isSessionActive || hasCustomPerms;
-  });
-
-  useEffect(() => {
-    const checkSession = async () => {
-      if (isSupabaseConfigured()) {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) {
-          setIsAdminLoggedIn(true);
-          sessionStorage.setItem('ic_admin_logged_in', 'true');
-        }
-      }
-    };
-    checkSession();
-  }, []);
-
-  const handleAdminLogin = () => {
-    setIsAdminLoggedIn(true);
-    sessionStorage.setItem('ic_admin_logged_in', 'true');
-  };
-
-  const handleAdminLogout = () => {
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const handleAdminLogin = useCallback(() => setIsAdminLoggedIn(true), []);
+  const handleAdminLogout = useCallback(() => {
     setIsAdminLoggedIn(false);
-    sessionStorage.removeItem('ic_admin_logged_in');
-    try {
-      localStorage.removeItem('ic_admin_active_user_perms');
-    } catch {}
-    if (window.location.pathname !== '/') {
-      window.history.pushState(null, '', '/');
-    }
+    setAdminData(null);
+    if (window.location.pathname !== '/') window.history.pushState(null, '', '/');
     setCurrentPage('home');
     window.scrollTo(0, 0);
-  };
+  }, []);
 
   // 8. Navigation helper
   const navigateTo = (page, param = '') => {
@@ -449,7 +319,7 @@ function App() {
       case 'sessions':
         return <Sessions data={data} navigateTo={navigateTo} />;
       case 'team':
-        return <Team data={data} saveDatabase={saveDatabase} />;
+        return <Team data={data} submitContact={submitContact} />;
       case 'apply':
         return <Apply data={data} submitApplication={submitApplication} />;
       case 'contact':
@@ -459,13 +329,13 @@ function App() {
       case 'admin':
         return (
           <Admin
-            data={data}
+            data={adminData || data}
             saveDatabase={saveDatabase}
-            deleteSubmission={deleteSubmission}
+            deleteSubmission={(_type, id, token) => submitForm('delete-submission', { id }, token)}
             isLoggedIn={isAdminLoggedIn}
             onLogin={handleAdminLogin}
             onLogout={handleAdminLogout}
-            refreshData={refreshData}
+            refreshData={setAdminData}
             navigateTo={navigateTo}
           />
         );
@@ -483,7 +353,7 @@ function App() {
     <div className="app-layout">
       {currentPage !== 'admin' && <Header currentPage={currentPage} navigateTo={navigateTo} />}
       <main className="main-content-area" style={{ paddingTop: currentPage === 'admin' ? 0 : 'var(--header-height)' }}>
-        {renderPage()}
+        <Suspense fallback={<div className="container section" role="status">Loading…</div>}>{renderPage()}</Suspense>
       </main>
       {currentPage !== 'admin' && <Footer data={data} navigateTo={navigateTo} />}
       {currentPage !== 'admin' && <WebsiteChatbot />}

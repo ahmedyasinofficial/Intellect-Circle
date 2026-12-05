@@ -4,6 +4,7 @@ const WHATSAPP_COMMUNITY_URL = 'https://chat.whatsapp.com/GQEEjulFJLJ6FjHfacdQie
 
 export default function SessionRegisterModal({ isOpen, onClose, session }) {
   const [form, setForm] = useState({ name: '', phone: '', email: '' });
+  const [confirmationSent, setConfirmationSent] = useState(false);
   const [status, setStatus] = useState('idle'); // 'idle' | 'submitting' | 'success' | 'error'
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -58,14 +59,7 @@ export default function SessionRegisterModal({ isOpen, onClose, session }) {
           name: form.name.trim(),
           email: form.email.trim(),
           phone: form.phone.trim(),
-          photo: session.photo || session.poster || '',
-          sessionId: session.id || '',
-          sessionTitle: session.title || 'Featured Session',
-          presenter: session.presenter || '',
-          date: session.date || '',
-          time: session.time || '',
-          format: session.format || '',
-          meetLink: meetUrl
+          sessionId: session.id
         })
       });
 
@@ -75,6 +69,7 @@ export default function SessionRegisterModal({ isOpen, onClose, session }) {
         throw new Error(data.error || 'Failed to submit registration. Please try again.');
       }
 
+      setConfirmationSent(data.confirmationSent === true);
       setStatus('success');
     } catch (err) {
       console.error('Session registration error:', err);
@@ -142,7 +137,7 @@ export default function SessionRegisterModal({ isOpen, onClose, session }) {
               You're Registered!
             </h2>
             <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.96rem', lineHeight: '1.55', marginBottom: '22px' }}>
-              We have reserved your spot for <strong>"{session.title}"</strong>. An email confirmation has been sent to <strong>{form.email}</strong> with your session details and WhatsApp Community link.
+              We have reserved your spot for <strong>"{session.title}"</strong>. {confirmationSent ? <>We sent the session details to <strong>{form.email}</strong>.</> : 'The confirmation email could not be sent. Contact support for the session details.'}
             </p>
 
             {/* Session mini recap */}
@@ -251,7 +246,7 @@ export default function SessionRegisterModal({ isOpen, onClose, session }) {
                 Register for Session
               </h2>
               <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.92rem', margin: 0 }}>
-                Fill out your details below to secure your place. The WhatsApp Community link and details will be emailed to you immediately.
+                Fill out your details below to secure your place. We’ll email the session details if delivery is available.
               </p>
             </div>
 

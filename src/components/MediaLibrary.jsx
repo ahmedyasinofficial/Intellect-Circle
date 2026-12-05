@@ -1,4 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { uploadMedia } from '../utils/uploadMedia';
+
+const isImage = item => Boolean(item?.url) && (
+  item.mime_type?.startsWith('image/') || /\.(?:jpe?g|png|gif|webp|avif|svg|bmp)(?:$|[?#])/i.test(item.name)
+);
 
 function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
   const [mediaList, setMediaList] = useState([]);
@@ -9,13 +14,14 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
   const [selectedItem, setSelectedItem] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
+  const [uploadError, setUploadError] = useState('');
 
   // Fetch media library items
   const fetchMedia = async (search = '') => {
     setLoading(true);
     try {
       const url = `/api/media${search ? `?search=${encodeURIComponent(search)}` : ''}`;
-      const response = await fetch(url);
+      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
       if (response.ok) {
         const data = await response.json();
         setMediaList(data || []);
@@ -29,7 +35,7 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
 
   useEffect(() => {
     fetchMedia(searchTerm);
-  }, [searchTerm]);
+  }, [searchTerm, token]);
 
   // Handle Drag-and-Drop events
   const handleDragOver = (e) => {
@@ -57,59 +63,42 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
     }
   };
 
-  // Upload single file helper
-  const uploadSingleFile = (file) => {
-    return new Promise((resolve, reject) => {
-      if (file.size > 5 * 1024 * 1024) {
-        alert(`File "${file.name}" exceeds the 5MB limit.`);
-        return resolve(null);
-      }
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64Data = reader.result;
+  const uploadMultipleFiles = async (fileList) => {
+    if (uploading) return;
+    setUploading(true);
+    setUploadError('');
+    const failures = [];
+    let lastUploaded;
+    try {
+      for (const [index, file] of fileList.entries()) {
+        setUploadProgress({ current: index + 1, total: fileList.length });
         try {
-          const response = await fetch('/api/media?action=upload', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token && { 'Authorization': `Bearer ${token}` })
-            },
-            body: JSON.stringify({ fileName: file.name, base64Data })
-          });
-          if (response.ok) {
-            const result = await response.json();
-            resolve(result);
-          } else {
-            resolve(null);
-          }
-        } catch (err) {
-          console.error('Error uploading file:', err);
-          resolve(null);
+          lastUploaded = await uploadMedia(file, token);
+        } catch (error) {
+          failures.push(`${file.name}: ${error.message || 'Upload failed'}`);
         }
-      };
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(file);
-    });
+      }
+      if (lastUploaded) setSelectedItem(lastUploaded);
+      await fetchMedia(searchTerm);
+      if (failures.length) setUploadError(failures.join(' • '));
+    } finally {
+      setUploading(false);
+    }
   };
 
-  // Upload multiple files
-  const uploadMultipleFiles = async (fileList) => {
-    setUploading(true);
-    setUploadProgress({ current: 0, total: fileList.length });
-    let lastUploaded = null;
-
-    for (let i = 0; i < fileList.length; i++) {
-      setUploadProgress({ current: i + 1, total: fileList.length });
-      const res = await uploadSingleFile(fileList[i]);
-      if (res && res.success) {
-        lastUploaded = res;
-      }
-    }
-
-    setUploading(false);
-    fetchMedia(searchTerm);
-    if (lastUploaded) {
-      setSelectedItem(lastUploaded);
+  const downloadAsset = async (asset) => {
+    try {
+      const response = await fetch(`/api/media?action=download&id=${encodeURIComponent(asset.id)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      const link = document.createElement('a');
+      link.href = result.url;
+      link.download = asset.name;
+      link.click();
+    } catch (error) {
+      setUploadError(error.message || 'Could not download the asset.');
     }
   };
 
@@ -173,12 +162,14 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
                 <line x1="12" y1="3" x2="12" y2="15"></line>
               </svg>
               <p style={{ margin: '6px 0', fontWeight: '500' }}>
-                Drag & Drop files here, or <label className="file-label-link" style={{ color: 'var(--accent-color)', cursor: 'pointer', textDecoration: 'underline' }}>browse<input type="file" multiple onChange={handleFileSelect} accept="image/*" style={{ display: 'none' }} /></label>
+                Drag & Drop files here, or <label className="file-label-link" style={{ color: 'var(--accent-color)', cursor: 'pointer', textDecoration: 'underline' }}>browse<input type="file" multiple onChange={handleFileSelect} style={{ display: 'none' }} /></label>
               </p>
-              <span className="file-size-limit" style={{ fontSize: '0.82rem', color: '#718096' }}>Supports multi-file upload (JPG, PNG, WEBP, SVG - Max 5MB)</span>
+              <span className="file-size-limit" style={{ fontSize: '0.82rem', color: '#718096' }}>All file types accepted. Your storage plan and bucket settings determine the maximum size.</span>
             </div>
           )}
         </div>
+
+        {uploadError && <p role="alert">{uploadError}</p>}
 
         {/* Search filter bar */}
         <div className="media-search-bar" style={{ marginTop: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '15px' }}>
@@ -208,7 +199,7 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
                   onClick={() => setSelectedItem(item)}
                 >
                   <div className="media-item-preview-wrap">
-                    <img src={item.url} alt={item.name} />
+                    {isImage(item) ? <img src={item.url} alt={item.name} loading="lazy" /> : <span>{item.name.split('.').at(-1).toUpperCase().slice(0, 8)}</span>}
                   </div>
                   <span className="media-item-name" title={item.name}>{item.name}</span>
                   <button 
@@ -234,7 +225,7 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
         {selectedItem ? (
           <div className="media-details-view">
             <div className="media-details-preview">
-              <img src={selectedItem.url} alt={selectedItem.name} />
+              {isImage(selectedItem) ? <img src={selectedItem.url} alt={selectedItem.name} /> : <span>{selectedItem.name}</span>}
             </div>
             <div className="media-details-meta">
               <div className="meta-row">
@@ -249,7 +240,7 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
                 <span className="meta-label">Mime:</span>
                 <span className="meta-val">{selectedItem.mime_type || 'image/png'}</span>
               </div>
-              <div className="meta-row">
+              {selectedItem.url && <div className="meta-row">
                 <span className="meta-label">URL:</span>
                 <input 
                   type="text" 
@@ -259,11 +250,15 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
                   style={{ fontSize: '0.8rem', padding: '6px' }}
                   onClick={(e) => e.target.select()}
                 />
-              </div>
+              </div>}
             </div>
 
             <div className="media-sidebar-actions" style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '15px' }}>
-              {onSelectImage ? (
+              {!selectedItem.url ? (
+                <button type="button" onClick={() => downloadAsset(selectedItem)} className="btn btn-accent">
+                  Download File
+                </button>
+              ) : onSelectImage && isImage(selectedItem) ? (
                 <button 
                   onClick={() => onSelectImage(selectedItem.url)} 
                   className="btn btn-accent" 

@@ -1,6 +1,7 @@
+import { isUpcomingSession, scheduledSessionTime } from '../lib/sessions.js';
 import { createClient } from '@supabase/supabase-js';
-import { getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
-import { broadcastSessionAnnouncementToMembers, broadcastSessionStartingSoonReminder, processScheduledSessionEmails } from '../lib/email-service.js';
+import { canAccess, getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
+import { broadcastSessionAnnouncementToMembers, broadcastSessionStartingSoonReminder } from '../lib/email-service.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Credentials', true);
@@ -18,83 +19,20 @@ export default async function handler(req, res) {
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   
-  // VERCEL MOCK FALLBACK IF NO SUPABASE KEYS SET
+  const needsAccess = req.method !== 'GET' || req.query?.scope === 'admin';
+  const user = needsAccess ? await getAuthenticatedUser(req).catch(() => null) : null;
+  if (needsAccess && !canAccess(user, type)) {
+    return res.status(user ? 403 : 401).json({ error: 'Permission required.' });
+  }
   if (!supabaseUrl || !supabaseKey) {
-    const { readFileSync } = await import('fs');
-    const { join, dirname } = await import('path');
-    const { fileURLToPath } = await import('url');
-    const __dirname = dirname(fileURLToPath(import.meta.url));
-    const defaultData = JSON.parse(readFileSync(join(__dirname, '..', 'src', 'data.json'), 'utf-8'));
-    
-    if (req.method === 'GET') {
-      let data = defaultData[type] || [];
-      if (type === 'sessions') {
-        const now = new Date();
-        data = data.map(s => {
-          if (s.status === 'upcoming' && new Date(s.scheduled_at) < now) s.status = 'completed';
-          return s;
-        });
-      }
-      return res.status(200).json(data);
-    } else {
-      // Modifying methods mock success
-      if (req.method === 'POST') {
-        if (type === 'sessions' && (action === 'notify-registered-10m' || action === 'notify-starting-soon')) {
-          const { sessionId, sessionData, recipients, minutes, targetAudience = 'all' } = req.body || {};
-          const targetSession = sessionData || (defaultData.sessions && defaultData.sessions.find(s => s.id === sessionId));
-          const siteBaseUrl = process.env.SITE_URL || (req.headers.host ? `${req.headers.referer?.split('://')[0] || 'https'}://${req.headers.host}` : 'https://intellectcircle.dpdns.org');
-          const dataFilePath = join(__dirname, '..', 'src', 'data.json');
-          const emailStats = await broadcastSessionStartingSoonReminder({
-            session: targetSession || {},
-            localDataPath: dataFilePath,
-            siteBaseUrl,
-            recipients: Array.isArray(recipients) && recipients.length > 0 ? recipients : null,
-            minutes: minutes || 10,
-            targetAudience: targetAudience || 'all'
-          });
-          return res.status(200).json({ success: true, emailStats });
-        }
-
-        const item = { id: `mock-${Date.now()}`, ...req.body };
-        let emailStats = null;
-        if (type === 'sessions') {
-          const isEnabled = item.notify_enabled !== undefined ? Boolean(item.notify_enabled) : (item.notifyMembers !== false);
-          const isScheduled = isEnabled && item.notify_timing === 'scheduled' && item.notify_send_at && new Date(item.notify_send_at) > new Date();
-          item.notify_enabled = isEnabled;
-          item.notify_send_at = isScheduled ? new Date(item.notify_send_at).toISOString() : null;
-          item.notify_status = !isEnabled ? 'disabled' : (isScheduled ? 'scheduled' : 'sent');
-          if (item.reminder_10m_enabled === undefined) item.reminder_10m_enabled = true;
-          if (item.reminder_10m_minutes === undefined) item.reminder_10m_minutes = 10;
-          if (item.reminder_10m_status === undefined) item.reminder_10m_status = 'pending';
-
-          if (isEnabled && !isScheduled) {
-            const siteBaseUrl = process.env.SITE_URL || (req.headers.host ? `${req.headers.referer?.split('://')[0] || 'https'}://${req.headers.host}` : 'https://intellectcircle.dpdns.org');
-            const dataFilePath = join(__dirname, '..', 'src', 'data.json');
-            try {
-              emailStats = await broadcastSessionAnnouncementToMembers({
-                session: req.body.sessionData || item,
-                localDataPath: dataFilePath,
-                siteBaseUrl
-              });
-            } catch (e) {
-              console.warn('[Mock Session Broadcast]', e.message);
-            }
-          } else if (isScheduled) {
-            emailStats = { scheduled: true, sendAt: item.notify_send_at };
-          }
-        }
-        return res.status(200).json({ success: true, data: item, emailStats });
-      }
-      return res.status(200).json({ success: true, message: 'Mock action succeeded' });
-    }
+    return res.status(503).json({ error: 'Content storage is unavailable.' });
   }
 
   const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
 
-  // Process scheduled session emails lazily in background
-  processScheduledSessionEmails({ supabase }).catch(console.error);
+  if (needsAccess) res.setHeader('Cache-Control', 'no-store');
 
   // 1. GET requests are public
   if (req.method === 'GET') {
@@ -102,11 +40,11 @@ export default async function handler(req, res) {
       if (type === 'team') {
         const { data, error } = await supabase.from('team_members').select('*').order('sort_order', { ascending: true });
         if (error) throw error;
-        return res.status(200).json(data);
+        return res.status(200).json(needsAccess ? data : data.filter(row => row.is_visible !== false));
       } else if (type === 'sessions') {
         const { data, error } = await supabase.from('sessions').select('*').order('scheduled_at', { ascending: false });
         if (error) throw error;
-        return res.status(200).json(data);
+        return res.status(200).json(needsAccess ? data : data.map(({ google_meet_link, ...session }) => session));
       } else if (type === 'blog') {
         const { data, error } = await supabase.from('blog').select('*').order('published_at', { ascending: false });
         if (error) throw error;
@@ -118,16 +56,6 @@ export default async function handler(req, res) {
   }
 
   // 2. Modifying methods require admin authentication
-  let user;
-  try {
-    user = await getAuthenticatedUser(req);
-    if (!user) {
-      return res.status(401).json({ error: 'Unauthorized admin user session required.' });
-    }
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
-  }
-
   try {
     if (type === 'team') {
       if (req.method === 'POST') {
@@ -264,10 +192,13 @@ export default async function handler(req, res) {
 
       if (req.method === 'POST') {
         const { title, presenter, scheduled_at, time, format, summary, status, photo, takeaways, registration_link, google_meet_link, meet_link, meetLink, notifyMembers, notify_enabled, notify_timing, notify_send_at, reminder_10m_enabled, reminder_10m_minutes } = req.body;
-        if (!title || !presenter || !scheduled_at) {
+        if (!title || !presenter || !Number.isFinite(Date.parse(scheduled_at))) {
           return res.status(400).json({ error: 'Title, Presenter, and Scheduled Date are required.' });
         }
         const computedStatus = status || 'upcoming';
+        if (computedStatus === 'upcoming' && !isUpcomingSession({ scheduled_at, status: computedStatus })) {
+          return res.status(400).json({ error: 'An upcoming session needs a future start time.' });
+        }
         const meetUrl = google_meet_link || meet_link || meetLink || null;
 
         // Resolve notification settings
@@ -283,7 +214,7 @@ export default async function handler(req, res) {
           title,
           presenter,
           scheduled_at,
-          time,
+          time: scheduledSessionTime(scheduled_at),
           format,
           summary,
           status: computedStatus,
@@ -335,8 +266,14 @@ export default async function handler(req, res) {
         const updateData = {};
         if (title !== undefined) updateData.title = title;
         if (presenter !== undefined) updateData.presenter = presenter;
-        if (scheduled_at !== undefined) updateData.scheduled_at = scheduled_at;
-        if (time !== undefined) updateData.time = time;
+        if (scheduled_at !== undefined) {
+          if (!Number.isFinite(Date.parse(scheduled_at))) return res.status(400).json({ error: 'Invalid session start time.' });
+          if (status === 'upcoming' && !isUpcomingSession({ scheduled_at, status })) {
+            return res.status(400).json({ error: 'An upcoming session needs a future start time.' });
+          }
+          updateData.scheduled_at = scheduled_at;
+          updateData.time = scheduledSessionTime(scheduled_at);
+        }
         if (format !== undefined) updateData.format = format;
         if (summary !== undefined) updateData.summary = summary;
         if (photo !== undefined) updateData.photo = photo;

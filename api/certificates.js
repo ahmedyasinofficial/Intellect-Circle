@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
+import { canAccess, getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
 import PDFDocument from 'pdfkit';
 import nodemailer from 'nodemailer';
 
@@ -396,6 +396,10 @@ async function generateCertificatePdf(certificate, settings, verifyUrl, req) {
 // ============================================================
 // API Handler
 // ============================================================
+function publicCertificate({ id, recipient_name, program_name, completion_date, status, certificate_type }) {
+  return { id, recipient_name, program_name, completion_date, status, certificate_type };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -407,11 +411,10 @@ export default async function handler(req, res) {
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY || process.env.VITE_SUPABASE_KEY;
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const isSupabaseActive = !!(supabaseUrl && supabaseKey);
 
-  // Load settings (used for both public and admin endpoints)
-  const settings = await loadCertificateSettings(isSupabaseActive, supabaseUrl, supabaseKey);
+  res.setHeader('Cache-Control', 'no-store');
 
   // ================================================================
   // 1. PUBLIC ENDPOINTS (No Authentication Required)
@@ -428,7 +431,7 @@ export default async function handler(req, res) {
       try {
         const defaultData = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data.json'), 'utf-8'));
         const mockCert = (defaultData.certificates || []).find(c => c.id === id);
-        if (mockCert) return res.status(200).json(mockCert);
+        if (mockCert) return res.status(200).json(publicCertificate(mockCert));
         return res.status(404).json({ error: 'Certificate not found' });
       } catch (e) {
         return res.status(404).json({ error: 'Certificate not found' });
@@ -437,11 +440,11 @@ export default async function handler(req, res) {
 
     try {
       const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
-      const { data, error } = await supabase.from('certificates').select('*').eq('id', id).single();
+      const { data, error } = await supabase.from('certificates').select('id,recipient_name,program_name,completion_date,status,certificate_type').eq('id', id).single();
       if (error || !data) {
         return res.status(404).json({ error: 'Certificate not found' });
       }
-      return res.status(200).json(data);
+      return res.status(200).json(publicCertificate(data));
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }
@@ -456,6 +459,8 @@ export default async function handler(req, res) {
 
     let certificate;
     if (temp === 'true') {
+      const user = await getAuthenticatedUser(req).catch(() => null);
+      if (!canAccess(user, 'certificates')) return res.status(403).json({ error: 'Certificate permission required.' });
       // Temporary preview certificate (not saved in DB)
       certificate = {
         id: id || 'IC-PREVIEW',
@@ -498,13 +503,14 @@ export default async function handler(req, res) {
     }
 
     try {
-      if (certificate && !certificate.certificate_type && certificate_type) {
+      if (temp === 'true' && !certificate.certificate_type && certificate_type) {
         certificate.certificate_type = certificate_type;
       }
       const host = req.headers.host || 'localhost';
       const protocol = req.headers.referer?.split('://')[0] || 'https';
       const baseUrl = `${protocol}://${host}`;
       const verifyUrl = `${baseUrl}/verify?id=${certificate.id}`;
+      const settings = await loadCertificateSettings(isSupabaseActive, supabaseUrl, supabaseKey);
       const pdfBuffer = await generateCertificatePdf(certificate, settings, verifyUrl, req);
 
       res.setHeader('Content-Type', 'application/pdf');
@@ -526,12 +532,14 @@ export default async function handler(req, res) {
   let adminUser;
   try {
     adminUser = await getAuthenticatedUser(req);
-    if (!adminUser) {
+    if (!canAccess(adminUser, 'certificates')) {
       return res.status(401).json({ error: 'Unauthorized admin user session required.' });
     }
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
+
+  const settings = await loadCertificateSettings(isSupabaseActive, supabaseUrl, supabaseKey);
 
   // GET /api/certificates (List all for admin panel)
   if (req.method === 'GET') {

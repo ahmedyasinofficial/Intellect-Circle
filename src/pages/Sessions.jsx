@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { isUpcomingSession, sortPublicSessions } from '../../lib/sessions.js'
 import SmartImage from '../components/SmartImage'
 import SessionRegisterModal from '../components/SessionRegisterModal'
 
@@ -7,8 +8,7 @@ function Sessions({ data, navigateTo }) {
   const [registerModalSession, setRegisterModalSession] = useState(null);
 
   // Filter sessions
-  const upcomingSessions = sessions.filter(s => s.isUpcoming);
-  const pastSessions = sessions.filter(s => !s.isUpcoming);
+  const { upcoming: upcomingSessions, archive: pastSessions } = sortPublicSessions(sessions);
 
   // Search and Pagination State
   const [searchTerm, setSearchTerm] = useState('');
@@ -72,7 +72,7 @@ function Sessions({ data, navigateTo }) {
             <div className="upcoming-section">
               <h2 className="sessions-list-header" style={{ textAlign: 'center' }}>Upcoming Sessions</h2>
               {upcomingSessions.length > 0 ? (
-                upcomingSessions.map((session) => (
+                upcomingSessions.map((session, index) => (
                   <div className={`upcoming-card ${session.photo ? 'has-photo' : ''}`} key={session.id}>
                     {session.photo && (
                       <div className="upcoming-graphic">
@@ -80,7 +80,7 @@ function Sessions({ data, navigateTo }) {
                       </div>
                     )}
                     <div className="upcoming-content">
-                      <span className="session-badge">Next Session</span>
+                      <span className="session-badge">{index === 0 ? 'Next Session' : 'Upcoming Session'}</span>
                       <h3 style={{ fontSize: '1.75rem', marginBottom: '15px' }}>{session.title}</h3>
                       <p style={{ fontSize: '1.05rem', marginBottom: '25px' }}>{session.summary}</p>
                       
@@ -102,7 +102,7 @@ function Sessions({ data, navigateTo }) {
                       <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '20px' }}>
                         <button 
                           type="button"
-                          onClick={() => setRegisterModalSession(session)} 
+                          onClick={() => { if (isUpcomingSession(session)) setRegisterModalSession(session); }}
                           className="btn btn-accent"
                           style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                         >
