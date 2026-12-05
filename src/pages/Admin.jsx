@@ -3,6 +3,7 @@ import logoImage from '../assets/logo.png';
 import { supabase, isSupabaseConfigured } from '../supabase';
 import { exportToCSV, exportToExcel } from '../utils/exportData';
 import MediaLibrary from '../components/MediaLibrary';
+import FeaturedPosterForm from '../components/FeaturedPosterForm';
 import { uploadMedia } from '../utils/uploadMedia';
 import { extractAttendeesFromText } from '../utils/attendeeText';
 import { sessionInputValue, scheduledSessionTime } from '../../lib/sessions.js';
@@ -17,7 +18,7 @@ import {
   SearchIcon, LockIcon
 } from '../components/Icons';
 
-function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLogout, refreshData, navigateTo = () => (window.location.hash = '#/') }) {
+function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLogout, refreshData, onFeaturedPosterChange, navigateTo = () => (window.location.hash = '#/') }) {
   const admin = data.admin || {};
   const team = data.team || [];
   const sessions = data.sessions || [];
@@ -49,7 +50,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
   const [activeTab, setActiveTab] = useState('overview');
   const [websiteSubTab, setWebsiteSubTab] = useState('hero'); // 'hero' | 'about' | 'cta' | 'pillars' | 'geographic'
   const [blogSubTab, setBlogSubTab] = useState('list'); // 'list' | 'create'
-  const [sessionSubTab, setSessionSubTab] = useState('list'); // 'list' | 'create'
+  const [sessionSubTab, setSessionSubTab] = useState('list'); // 'list' | 'create' | 'poster'
   const [teamSubTab, setTeamSubTab] = useState('list'); // 'list' | 'create'
   const [memberPhotoPreview, setMemberPhotoPreview] = useState('');
   const [globalSearch, setGlobalSearch] = useState('');
@@ -576,7 +577,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     const updatedSeo = { ...seo };
     
     // Loop pages keys
-    ['home', 'about', 'sessions', 'team', 'apply', 'contact', 'blog', 'assistant', 'verify'].forEach(p => {
+    ['home', 'about', 'sessions', 'team', 'apply', 'contact', 'blog', 'assistant', 'verify', 'reading-circle'].forEach(p => {
       updatedSeo[p] = {
         title: fd.get(`seo_${p}_title`),
         description: fd.get(`seo_${p}_desc`),
@@ -750,18 +751,16 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
    * Core deduplication & normalization shared by all import methods.
    * Accepts an array of { name, email } raw objects.
    */
-  const processAttendeeRows = (rows, notify = true) => {
+  const processAttendeeRows = (rows, { notify = true, guessName = true } = {}) => {
     const results = [];
     const dupes = [];
-    const seenEmails = new Set();
+    const earlierRows = new Map();
 
     rows.forEach(({ name: rawName, email: rawEmail }) => {
       const email = rawEmail.trim().toLowerCase();
       let name = (rawName || '').trim();
-      if (!name || name.toLowerCase() === email.toLowerCase()) {
-        name = email.split('@')[0].replace(/[._-]/g, ' ');
-      }
-      if (!rawName) name = name.replace(/\b\w/g, c => c.toUpperCase());
+      if (name.toLowerCase() === email) name = '';
+      if (!name && guessName) name = email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
       const record = {
         id: `att-${Date.now()}-${Math.random().toString(36).slice(-4)}`,
@@ -770,10 +769,12 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
         status: 'ready'
       };
 
-      if (seenEmails.has(email)) {
+      const earlier = earlierRows.get(email);
+      if (earlier) {
+        if (!earlier.name && name) earlier.name = name;
         dupes.push(record);
       } else {
-        seenEmails.add(email);
+        earlierRows.set(email, record);
         results.push(record);
       }
     });
@@ -781,7 +782,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setParsedAttendees(results);
     setAttendanceDuplicates(dupes);
     const sel = {};
-    results.forEach(r => { sel[r.id] = true; });
+    results.forEach(r => { if (r.name) sel[r.id] = true; });
     setSelectedAttendees(sel);
     if (notify) triggerNotification(`Imported ${results.length} attendees. ${dupes.length} duplicates skipped.`);
   };
@@ -945,7 +946,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     setPasteText(text);
     const rows = extractAttendeesFromText(text);
     if (rows.length) {
-      processAttendeeRows(rows, false);
+      processAttendeeRows(rows, { notify: false, guessName: false });
     } else {
       setParsedAttendees([]);
       setSelectedAttendees({});
@@ -957,6 +958,13 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     const selectedIds = Object.keys(selectedAttendees).filter(id => selectedAttendees[id]);
     if (selectedIds.length === 0) {
       triggerNotification('No attendees selected.', 'error');
+      return;
+    }
+    const selectedRows = parsedAttendees.filter(row => selectedAttendees[row.id]);
+    const emails = selectedRows.map(row => row.email.trim().toLowerCase());
+    if (selectedRows.some((row, index) => !row.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emails[index])) ||
+        new Set(emails).size !== emails.length) {
+      triggerNotification('Review the selected names and email addresses. Each email must be valid and unique.', 'error');
       return;
     }
     if (!sessionForAttendance) {
@@ -998,8 +1006,8 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
 
         const d = await res.json();
         if (d.success) {
-          setParsedAttendees(prev => prev.map(a => a.id === id ? { ...a, status: 'success' } : a));
-          setAutomationLogs(logs => [...logs, `✓ Emailed & Issued to ${attendee.name} (${d.data.id})`]);
+          setParsedAttendees(prev => prev.map(a => a.id === id ? { ...a, status: 'success', emailSent: d.emailSent } : a));
+          setAutomationLogs(logs => [...logs, `✓ Issued to ${attendee.name} (${d.data.id}). ${d.emailSent ? 'Email sent.' : 'Email not sent.'}`]);
         } else {
           setParsedAttendees(prev => prev.map(a => a.id === id ? { ...a, status: 'failed' } : a));
           setAutomationLogs(logs => [...logs, `✗ Failed for ${attendee.name}: ${d.error || 'Server error'}`]);
@@ -3509,7 +3517,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
               </div>
 
               {/* Sub-Tabs Navigation */}
-              <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '20px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}>
                 <button
                   type="button"
                   onClick={() => setSessionSubTab('list')}
@@ -3548,7 +3556,24 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                 >
                   {sessionSubTab === 'create' ? 'View All Sessions' : 'Create New Session'}
                 </button>
+                <button
+                  type="button"
+                  className={`btn ${sessionSubTab === 'poster' ? 'btn-accent' : 'btn-outline'}`}
+                  aria-pressed={sessionSubTab === 'poster'}
+                  onClick={() => setSessionSubTab('poster')}
+                >
+                  Featured Poster
+                </button>
               </div>
+
+              {sessionSubTab === 'poster' && (
+                <FeaturedPosterForm
+                  posterUrl={home.featuredPosterUrl}
+                  token={token}
+                  openMediaLibrary={triggerMediaPicker}
+                  onSave={onFeaturedPosterChange}
+                />
+              )}
 
               {/* Add / Edit Session Form */}
               {sessionSubTab === 'create' && (
@@ -5314,7 +5339,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
               </div>
 
               <div className="admin-section-grid">
-                {['home', 'about', 'sessions', 'team', 'apply', 'contact', 'blog', 'assistant', 'verify'].map(page => (
+                {['home', 'about', 'sessions', 'team', 'apply', 'contact', 'blog', 'assistant', 'verify', 'reading-circle'].map(page => (
                   <div className="admin-box" key={page}>
                     <div className="admin-box-title" style={{ textTransform: 'capitalize' }}>{page} Page SEO</div>
                     <div className="form-group">
@@ -5762,18 +5787,19 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                   </div>
                 ) : (
                   <div className="form-group" style={{ marginBottom: '20px' }}>
-                    <label className="form-label">Paste Attendee Data</label>
+                    <label className="form-label" htmlFor="certificate-attendee-paste">Paste Attendee Data</label>
                     <textarea
                       className="form-input"
+                      id="certificate-attendee-paste"
                       rows={7}
                       value={pasteText}
                       onChange={e => handlePasteImport(e.target.value)}
-                      placeholder={'Paste anything — emails, a list of names + emails, a copied spreadsheet, an email thread, etc.\n\nExamples:\n  John Doe <john@example.com>\n  jane@example.com, Jane Smith\n  Name\t\tEmail\n  Ali Hassan\tali@gmail.com'}
+                      placeholder="Paste your attendee list, chat notes, or copied spreadsheet here."
                       style={{ fontFamily: 'monospace', fontSize: '0.82rem', resize: 'vertical' }}
                     />
                     <p role="status" style={{ marginTop: '8px', fontSize: '0.82rem' }}>
                       {parsedAttendees.length
-                        ? `${parsedAttendees.length} attendee${parsedAttendees.length === 1 ? '' : 's'} detected. Review names and emails below.`
+                        ? `${parsedAttendees.length} attendee${parsedAttendees.length === 1 ? '' : 's'} detected. Add any missing names, then select those attendees to include them.`
                         : pasteText.trim() ? 'No email addresses detected yet.' : 'Names and emails are detected as you paste.'}
                     </p>
                   </div>
@@ -5871,7 +5897,9 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                               <td>
                                 <input
                                   type="checkbox"
-                                  checked={!!selectedAttendees[a.id]}
+                                  aria-label={`Select ${a.name || a.email}`}
+                                  disabled={!a.name.trim()}
+                                  checked={!!selectedAttendees[a.id] && !!a.name.trim()}
                                   onChange={(e) => setSelectedAttendees({ ...selectedAttendees, [a.id]: e.target.checked })}
                                   style={{ width: '16px', height: '16px', cursor: 'pointer' }}
                                 />
@@ -5880,6 +5908,8 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                                 <input
                                   type="text"
                                   className="form-input"
+                                  aria-label={`Name for ${a.email}`}
+                                  placeholder="Enter missing name"
                                   value={a.name}
                                   onChange={(e) => {
                                     const val = e.target.value;
@@ -5892,6 +5922,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                                 <input
                                   type="email"
                                   className="form-input"
+                                  aria-label={`Email for ${a.name || a.email}`}
                                   value={a.email}
                                   onChange={(e) => {
                                     const val = e.target.value;
@@ -5909,7 +5940,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                                   background: a.status === 'success' ? '#ECFDF5' : a.status === 'failed' ? '#FEF2F2' : a.status === 'processing' ? '#EFF6FF' : '#F1F5F9',
                                   color: a.status === 'success' ? '#065F46' : a.status === 'failed' ? '#991B1B' : a.status === 'processing' ? '#1D4ED8' : '#475569'
                                 }}>
-                                  {a.status === 'success' ? 'Ready & Emailed ✓' : a.status === 'failed' ? 'Failed' : a.status === 'processing' ? 'Issuing...' : 'Pending'}
+                                  {a.status === 'success' ? (a.emailSent ? 'Issued & emailed' : 'Issued · email not sent') : a.status === 'failed' ? 'Failed' : a.status === 'processing' ? 'Issuing...' : a.name.trim() ? 'Pending' : 'Needs name'}
                                 </span>
                               </td>
                               <td>

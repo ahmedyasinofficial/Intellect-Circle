@@ -8,7 +8,11 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   const { articleTitle, articleContent, question } = req.body || {};
-  if (!question) return res.status(400).json({ error: 'Missing question' });
+  if (typeof question !== 'string' || !question.trim() || question.length > 2000 ||
+      (articleTitle !== undefined && (typeof articleTitle !== 'string' || articleTitle.length > 300)) ||
+      (articleContent !== undefined && typeof articleContent !== 'string')) {
+    return res.status(400).json({ error: 'Enter a question of up to 2,000 characters and valid article details.' });
+  }
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -76,6 +80,7 @@ export default async function handler(req, res) {
       `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
       {
         method: 'POST',
+        signal: AbortSignal.timeout(20000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [
@@ -94,12 +99,10 @@ export default async function handler(req, res) {
     );
 
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      console.error('Gemini API error:', err);
+      console.error('Gemini API request failed:', response.status);
       return res.status(response.status).json({
-        error: err?.error?.message || 'Gemini API error',
+        error: 'The article assistant is temporarily unavailable.',
         upstreamStatus: response.status,
-        googleMessage: err?.error?.message || null,
         model: MODEL
       });
     }

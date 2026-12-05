@@ -161,7 +161,7 @@ function Verify({ certId, navigateTo }) {
             </div>
 
             <div style={{ marginTop: '30px', display: 'flex', gap: '15px' }}>
-              <a
+              {certificate.status === 'valid' && <a
                 href={`/api/certificates?action=download-pdf&id=${encodeURIComponent(certificate.id)}`}
                 className="btn btn-accent"
                 style={{ flex: 1, textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
@@ -172,7 +172,7 @@ function Verify({ certId, navigateTo }) {
                   <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
                 Download PDF
-              </a>
+              </a>}
               <button
                 onClick={() => {
                   setCertificate(null);

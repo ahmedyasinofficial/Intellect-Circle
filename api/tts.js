@@ -16,8 +16,8 @@ export default async function handler(req, res) {
   }
 
   const { text } = req.body || {};
-  if (!text || typeof text !== 'string') {
-    return res.status(400).json({ error: 'text is required' });
+  if (typeof text !== 'string' || !text.trim() || text.length > 5000) {
+    return res.status(400).json({ error: 'Provide up to 5,000 characters of text.' });
   }
 
   // Strip markdown links and URLs so they aren't read aloud
@@ -42,6 +42,7 @@ export default async function handler(req, res) {
       'https://api.cartesia.ai/tts/bytes',
       {
         method: 'POST',
+        signal: AbortSignal.timeout(20000),
         headers: {
           'Cartesia-Version': '2024-06-10',
           'X-API-Key': CARTESIA_API_KEY,
@@ -64,11 +65,10 @@ export default async function handler(req, res) {
     );
 
     if (!cartesiaResponse.ok) {
-      const errText = await cartesiaResponse.text();
-      console.error('[TTS] Cartesia error:', cartesiaResponse.status, errText);
+      console.error('[TTS] Cartesia request failed:', cartesiaResponse.status);
       // Return 502 so the client falls back to browser TTS instead of crashing
       return res.status(502).json({
-        error: `Cartesia returned ${cartesiaResponse.status}: ${errText.slice(0, 200)}`,
+        error: 'The voice service is temporarily unavailable.',
       });
     }
 

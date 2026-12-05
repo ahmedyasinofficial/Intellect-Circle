@@ -206,6 +206,7 @@ function Home({ data, navigateTo }) {
   const { upcoming, archive } = sortPublicSessions(sessions);
   const featuredSession = upcoming[0] || archive.find(session => session.status !== 'cancelled') || {};
   const featuredUpcoming = isUpcomingSession(featuredSession);
+  const featuredPoster = home.featuredPosterUrl;
 
   // Pillar icons
   const pillarIcons = {
@@ -310,91 +311,97 @@ function Home({ data, navigateTo }) {
         </div>
       </section>
 
-      {featuredSession.title && (
+      {(featuredPoster || featuredSession.title) && (
         <section className="section" style={{ backgroundColor: 'var(--white)', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)' }}>
           <div className="container" style={{ maxWidth: '1280px' }}>
             <div className="section-header">
               <h2>Featured Session</h2>
-              <p>Explore an upcoming or recently held structured peer learning talk.</p>
+              {!featuredPoster && <p>Explore an upcoming or recently held structured peer learning talk.</p>}
             </div>
             
-            <div className="featured-session">
-              <div className="featured-graphic">
-                {featuredSession.photo ? (
-                  <SmartImage src={featuredSession.photo} alt={featuredSession.title} />
-                ) : (
-                  <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="var(--primary-color)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-                  </svg>
-                )}
-              </div>
-              <div className="featured-info">
-                <span className="session-badge">
-                  {featuredUpcoming ? 'Upcoming Session' : 'Past Archive Recap'}
-                </span>
-                <h3>{featuredSession.title}</h3>
-                <p>{featuredSession.summary}</p>
-                
-                <div className="session-meta-list">
-                  <div className="session-meta-item">
-                    <span className="label">Presenter:</span>
-                    <span className="val">{featuredSession.presenter}</span>
-                  </div>
-                  <div className="session-meta-item">
-                    <span className="label">Date/Time:</span>
-                    <span className="val">{featuredSession.date} {featuredSession.time ? `at ${featuredSession.time}` : ''}</span>
-                  </div>
-                  <div className="session-meta-item">
-                    <span className="label">Format:</span>
-                    <span className="val">{featuredSession.format}</span>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '20px' }}>
-                  {featuredUpcoming && <button
-                    type="button"
-                    onClick={() => { if (isUpcomingSession(featuredSession)) setRegisterModalSession(featuredSession); }}
-                    className="btn btn-accent"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                      <circle cx="9" cy="7" r="4" />
-                      <line x1="19" x2="19" y1="8" y2="14" />
-                      <line x1="22" x2="16" y1="11" y2="11" />
+            {featuredPoster ? (
+              <figure className="featured-home-poster">
+                <img src={featuredPoster} alt="Featured session poster" decoding="async" />
+              </figure>
+            ) : (
+              <div className="featured-session">
+                <div className="featured-graphic">
+                  {featuredSession.photo ? (
+                    <SmartImage src={featuredSession.photo} alt={featuredSession.title} />
+                  ) : (
+                    <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="var(--primary-color)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
                     </svg>
-                    Register Now
-                  </button>}
+                  )}
+                </div>
+                <div className="featured-info">
+                  <span className="session-badge">
+                    {featuredUpcoming ? 'Upcoming Session' : 'Past Archive Recap'}
+                  </span>
+                  <h3>{featuredSession.title}</h3>
+                  <p>{featuredSession.summary}</p>
 
-                  {(featuredSession.googleMeetLink || featuredSession.meetLink) && (
-                    <a 
-                      href={featuredSession.googleMeetLink || featuredSession.meetLink} 
-                      target="_blank" 
-                      rel="noopener noreferrer" 
-                      className="btn"
-                      style={{
-                        backgroundColor: '#1a73e8',
-                        color: '#ffffff',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        textDecoration: 'none'
-                      }}
+                  <div className="session-meta-list">
+                    <div className="session-meta-item">
+                      <span className="label">Presenter:</span>
+                      <span className="val">{featuredSession.presenter}</span>
+                    </div>
+                    <div className="session-meta-item">
+                      <span className="label">Date/Time:</span>
+                      <span className="val">{featuredSession.date} {featuredSession.time ? `at ${featuredSession.time}` : ''}</span>
+                    </div>
+                    <div className="session-meta-item">
+                      <span className="label">Format:</span>
+                      <span className="val">{featuredSession.format}</span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '20px' }}>
+                    {featuredUpcoming && <button
+                      type="button"
+                      onClick={() => { if (isUpcomingSession(featuredSession)) setRegisterModalSession(featuredSession); }}
+                      className="btn btn-accent"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                     >
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m22 8-6 4 6 4V8Z" />
-                        <rect width="14" height="12" x="2" y="6" rx="2" />
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <line x1="19" x2="19" y1="8" y2="14" />
+                        <line x1="22" x2="16" y1="11" y2="11" />
                       </svg>
-                      Join Session
-                    </a>
-                  )}
+                      Register Now
+                    </button>}
 
-                  <button onClick={() => navigateTo('sessions')} className="btn btn-outline-gold">
-                    Explore All Sessions
-                  </button>
+                    {(featuredSession.googleMeetLink || featuredSession.meetLink) && (
+                      <a
+                        href={featuredSession.googleMeetLink || featuredSession.meetLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn"
+                        style={{
+                          backgroundColor: '#1a73e8',
+                          color: '#ffffff',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          textDecoration: 'none'
+                        }}
+                      >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m22 8-6 4 6 4V8Z" />
+                          <rect width="14" height="12" x="2" y="6" rx="2" />
+                        </svg>
+                        Join Session
+                      </a>
+                    )}
+
+                    <button onClick={() => navigateTo('sessions')} className="btn btn-outline-gold">
+                      Explore All Sessions
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </section>
       )}

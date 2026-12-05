@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
     title TEXT DEFAULT 'Intellect Circle',
     logo_url TEXT,
     web3forms_key TEXT,
+    featured_poster_url TEXT,
     navigation_links JSONB DEFAULT '[]'::jsonb,
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     CONSTRAINT one_row CHECK (id = 1)

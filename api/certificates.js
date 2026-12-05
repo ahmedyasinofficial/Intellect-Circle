@@ -3,15 +3,75 @@ import { canAccess, getAuthenticatedUser, logActivity } from '../lib/_auth-middl
 import PDFDocument from 'pdfkit';
 import nodemailer from 'nodemailer';
 
-// Helper to fetch an image as buffer
+import { randomBytes } from 'node:crypto';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { extname, isAbsolute, relative, resolve } from 'node:path';
+import QRCode from 'qrcode';
+import { siteOrigin } from '../lib/site-seo.js';
+
+const maxCertificateImageBytes = 12 * 1024 * 1024;
+const certificateIdPattern = /^[a-z0-9_-]{1,80}$/i;
+const certificateImagePattern = /\.(?:png|jpe?g)$/i;
+
+function verificationUrl(id) {
+  return `${siteOrigin}/verify/${encodeURIComponent(id)}`;
+}
+
 async function fetchImageBuffer(url) {
   try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to fetch image');
-    const arrayBuffer = await res.arrayBuffer();
-    return Buffer.from(arrayBuffer);
-  } catch (err) {
-    console.warn(`[PDF Generator] Failed to fetch image at ${url}:`, err.message);
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!response.ok || !/^image\/(jpeg|png)(?:;|$)/i.test(response.headers.get('content-type') || '') ||
+        Number(response.headers.get('content-length')) > maxCertificateImageBytes || !response.body) return null;
+    const chunks = [];
+    let length = 0;
+    const reader = response.body.getReader();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > maxCertificateImageBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, length);
+  } catch (error) {
+    console.warn('Could not load a certificate image:', error.message);
+    return null;
+  }
+}
+
+async function publicImage(pathname) {
+  try {
+    const root = await realpath(resolve('public'));
+    const file = await realpath(resolve(root, `.${decodeURIComponent(pathname)}`));
+    const localPath = relative(root, file);
+    if (!localPath || localPath.startsWith('..') || isAbsolute(localPath) ||
+        !certificateImagePattern.test(extname(file))) return null;
+    const info = await stat(file);
+    return info.isFile() && info.size <= maxCertificateImageBytes ? readFile(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveSignature(value) {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    const asset = new URL(value, siteOrigin);
+    if (asset.protocol !== 'https:' || asset.username || asset.password || !certificateImagePattern.test(asset.pathname)) return null;
+    if (asset.origin === siteOrigin && asset.pathname.startsWith('/uploads/')) {
+      return await publicImage(asset.pathname) || fetchImageBuffer(asset);
+    }
+    const storageUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    if (storageUrl && asset.origin === new URL(storageUrl).origin &&
+        asset.pathname.startsWith('/storage/v1/object/public/media/')) {
+      return fetchImageBuffer(asset);
+    }
+    const trustedOrigins = (process.env.CERTIFICATE_ASSET_ORIGINS || '').split(',').map(origin => origin.trim());
+    return trustedOrigins.includes(asset.origin) ? fetchImageBuffer(asset) : null;
+  } catch {
     return null;
   }
 }
@@ -161,10 +221,7 @@ https://intellectcircle.dpdns.org`;
 
 // Generate the landscape PDF certificate using the official template image
 // All coordinates are read from settings (pixel space 3509x2480) and scaled to A4 landscape (842x595 pt)
-async function generateCertificatePdf(certificate, settings, verifyUrl, req) {
-  const host = req.headers.host || 'localhost';
-  const protocol = req.headers.referer?.split('://')[0] || 'https';
-  const baseUrl = `${protocol}://${host}`;
+async function generateCertificatePdf(certificate, settings, verifyUrl) {
 
   // Template dimensions (pixel space)
   const TPL_W = 3509;
@@ -207,49 +264,15 @@ async function generateCertificatePdf(certificate, settings, verifyUrl, req) {
     idSize:  d(settings.cert_id_size, 10),
   };
 
-  // Helper to load image buffer from local file system if local, or fetch over HTTP
-  const resolveImage = async (urlOrPath) => {
-    if (!urlOrPath) return null;
-    
-    const fs = await import('fs');
-    const path = await import('path');
-    let localPath = null;
-    
-    if (urlOrPath.includes('collaboration-certificate.jpg')) {
-      localPath = path.join(process.cwd(), 'public', 'collaboration-certificate.jpg');
-    } else if (urlOrPath.includes('CERTIFICATE%20OF%20COMPLETION.jpg') || urlOrPath.includes('CERTIFICATE OF COMPLETION.jpg')) {
-      localPath = path.join(process.cwd(), 'public', 'CERTIFICATE OF COMPLETION.jpg');
-    } else if (urlOrPath.startsWith('/')) {
-      localPath = path.join(process.cwd(), 'public', urlOrPath);
-    }
-    
-    if (localPath) {
-      try {
-        if (fs.existsSync(localPath)) {
-          console.log(`[PDF Generator] Using template image at exact path: ${localPath}`);
-          return fs.readFileSync(localPath);
-        }
-      } catch (err) {
-        console.warn(`[PDF Generator] Failed to read local file ${localPath}:`, err.message);
-      }
-    }
-    
-    // Otherwise fallback to HTTP fetch
-    const targetUrl = urlOrPath.startsWith('http') ? urlOrPath : `${baseUrl}${urlOrPath.startsWith('/') ? '' : '/'}${urlOrPath}`;
-    return fetchImageBuffer(targetUrl);
-  };
-
-  // Load the template and signature buffers (local files read synchronously, others via fetch)
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(verifyUrl)}`;
-  const certType = certificate?.certificate_type || certificate?.type || certificate?.cert_type || req?.query?.certificate_type || req?.query?.type || '';
-  const isCollaboration = typeof certType === 'string' && certType.toLowerCase().includes('collaboration');
-  const templatePath = isCollaboration
-    ? '/collaboration-certificate.jpg'
-    : 'CERTIFICATE OF COMPLETION.jpg';
-  const finalTemplateBuffer = await resolveImage(templatePath);
-  const qrBuffer = await fetchImageBuffer(qrUrl);
-  const presSigBuffer = settings.president_signature_url ? await resolveImage(settings.president_signature_url) : null;
-  const vpSigBuffer = settings.vice_president_signature_url ? await resolveImage(settings.vice_president_signature_url) : null;
+  const isCollaboration = certificate.certificate_type?.toLowerCase().includes('collaboration');
+  const templatePath = isCollaboration ? '/collaboration-certificate.jpg' : '/CERTIFICATE OF COMPLETION.jpg';
+  const [finalTemplateBuffer, qrBuffer, presSigBuffer, vpSigBuffer] = await Promise.all([
+    publicImage(templatePath),
+    QRCode.toBuffer(verifyUrl, { width: 240, margin: 2 }),
+    resolveSignature(settings.president_signature_url),
+    resolveSignature(settings.vice_president_signature_url)
+  ]);
+  if (!finalTemplateBuffer) throw new Error('The official certificate template is unavailable.');
 
   return new Promise((resolve, reject) => {
     try {
@@ -423,6 +446,7 @@ export default async function handler(req, res) {
   // Verification lookup: GET /api/certificates?id=CERTIFICATE_ID (not download-pdf)
   if (req.method === 'GET' && req.query.id && req.query.action !== 'download-pdf') {
     const { id } = req.query;
+    if (typeof id !== 'string' || !certificateIdPattern.test(id)) return res.status(400).json({ error: 'Invalid certificate ID.' });
 
     if (!isSupabaseActive) {
       const { readFileSync } = await import('fs');
@@ -463,16 +487,16 @@ export default async function handler(req, res) {
       if (!canAccess(user, 'certificates')) return res.status(403).json({ error: 'Certificate permission required.' });
       // Temporary preview certificate (not saved in DB)
       certificate = {
-        id: id || 'IC-PREVIEW',
-        recipient_name: recipient_name || 'Sample Recipient',
+        id: typeof id === 'string' && certificateIdPattern.test(id) ? id : 'IC-PREVIEW',
+        recipient_name: typeof recipient_name === 'string' ? recipient_name.slice(0, 150) : 'Sample Recipient',
         recipient_email: 'preview@example.com',
-        program_name: program_name || 'Sample Program',
-        completion_date: completion_date || new Date().toISOString().split('T')[0],
-        certificate_type: certificate_type || 'Intellect Circle Certificate',
+        program_name: typeof program_name === 'string' ? program_name.slice(0, 250) : 'Sample Program',
+        completion_date: typeof completion_date === 'string' ? completion_date.slice(0, 10) : new Date().toISOString().split('T')[0],
+        certificate_type: typeof certificate_type === 'string' ? certificate_type.slice(0, 120) : 'Intellect Circle Certificate',
         status: 'valid'
       };
-    } else if (!id) {
-      return res.status(400).json({ error: 'Missing certificate ID' });
+    } else if (typeof id !== 'string' || !certificateIdPattern.test(id)) {
+      return res.status(400).json({ error: 'Invalid certificate ID.' });
     } else if (!isSupabaseActive) {
       try {
         const { readFileSync } = await import('fs');
@@ -502,16 +526,14 @@ export default async function handler(req, res) {
       }
     }
 
+    if (certificate.status !== 'valid') {
+      const user = await getAuthenticatedUser(req).catch(() => null);
+      if (!canAccess(user, 'certificates')) return res.status(410).json({ error: 'This certificate has been revoked.' });
+    }
     try {
-      if (temp === 'true' && !certificate.certificate_type && certificate_type) {
-        certificate.certificate_type = certificate_type;
-      }
-      const host = req.headers.host || 'localhost';
-      const protocol = req.headers.referer?.split('://')[0] || 'https';
-      const baseUrl = `${protocol}://${host}`;
-      const verifyUrl = `${baseUrl}/verify?id=${certificate.id}`;
+      const verifyUrl = verificationUrl(certificate.id);
       const settings = await loadCertificateSettings(isSupabaseActive, supabaseUrl, supabaseKey);
-      const pdfBuffer = await generateCertificatePdf(certificate, settings, verifyUrl, req);
+      const pdfBuffer = await generateCertificatePdf(certificate, settings, verifyUrl);
 
       res.setHeader('Content-Type', 'application/pdf');
       if (inline === 'true') {
@@ -599,9 +621,11 @@ export default async function handler(req, res) {
         certRecord = data;
       }
 
+      if (certRecord.status !== 'valid') return res.status(409).json({ error: 'Reinstate this certificate before resending it.' });
+
       try {
-        const verifyUrl = `https://intellectcircle.dpdns.org/verify/${certRecord.id}`;
-        const pdfBuffer = await generateCertificatePdf(certRecord, settings, verifyUrl, req);
+        const verifyUrl = verificationUrl(certRecord.id);
+        const pdfBuffer = await generateCertificatePdf(certRecord, settings, verifyUrl);
         const emailRes = await sendCertificateEmail({
           recipient_name: certRecord.recipient_name,
           recipient_email: certRecord.recipient_email,
@@ -611,11 +635,11 @@ export default async function handler(req, res) {
           certificateId: certRecord.id
         });
 
-        if (emailRes.success) {
+        if (emailRes.success && emailRes.method === 'smtp') {
           await logActivity(adminUser.email, 'Resend Certificate Email', `Resent certificate ${certRecord.id} email to ${certRecord.recipient_email}`);
           return res.status(200).json({ success: true, message: `Email successfully resent. (${emailRes.method})` });
         } else {
-          return res.status(500).json({ error: `Failed to send email: ${emailRes.error}` });
+          return res.status(500).json({ error: emailRes.error || 'Email delivery is unavailable for this certificate.' });
         }
       } catch (err) {
         return res.status(500).json({ error: err.message });
@@ -631,7 +655,7 @@ export default async function handler(req, res) {
     const cleanEmail = (typeof recipient_email === 'string' && recipient_email.trim()) ? recipient_email.trim() : null;
 
     const year = new Date(completion_date).getFullYear() || new Date().getFullYear();
-    const uniqueSuffix = Date.now().toString().slice(-6);
+    const uniqueSuffix = randomBytes(12).toString('hex').toUpperCase();
     const certId = `IC-${year}-${uniqueSuffix}`;
 
     let newCert = {
@@ -691,8 +715,8 @@ export default async function handler(req, res) {
 
     // Attempt to email immediately upon creation
     try {
-      const verifyUrl = `https://intellectcircle.dpdns.org/verify/${newCert.id}`;
-      const pdfBuffer = await generateCertificatePdf(newCert, settings, verifyUrl, req);
+      const verifyUrl = verificationUrl(newCert.id);
+      const pdfBuffer = await generateCertificatePdf(newCert, settings, verifyUrl);
       const emailRes = await sendCertificateEmail({
         recipient_name: newCert.recipient_name,
         recipient_email: newCert.recipient_email,
@@ -705,12 +729,10 @@ export default async function handler(req, res) {
       let responseMsg = 'Certificate generated successfully.';
       if (emailRes.method === 'skipped') {
         responseMsg += ' (Email delivery skipped as no recipient email was provided.)';
+      } else if (emailRes.method === 'simulation') {
+        responseMsg += ' Email delivery is unavailable because SMTP is not configured.';
       } else if (emailRes.success) {
-        responseMsg += ` Email sent via ${emailRes.method}.`;
-        if (emailRes.method === 'simulation') {
-          // Log email to mock logs for easy admin visibility
-          await logActivity('system', 'Email Simulation Log', `Simulated email to ${newCert.recipient_email} for certificate ${newCert.id}. Verification Link: ${verifyUrl}`);
-        }
+        responseMsg += ' Email sent.';
       } else {
         responseMsg += ` However, email delivery failed: ${emailRes.error}`;
       }
@@ -718,9 +740,9 @@ export default async function handler(req, res) {
       const logTarget = [newCert.recipient_name, newCert.recipient_email].filter(Boolean).join(' - ') || 'No recipient specified';
       await logActivity(adminUser.email, 'Generate Certificate', `Issued certificate ${newCert.id} (${logTarget})`);
 
-      return res.status(200).json({ success: true, data: newCert, message: responseMsg });
+      return res.status(200).json({ success: true, data: newCert, message: responseMsg, emailSent: emailRes.success && emailRes.method === 'smtp' });
     } catch (err) {
-      return res.status(200).json({ success: true, data: newCert, message: `Certificate generated, but PDF/Email creation failed: ${err.message}` });
+      return res.status(200).json({ success: true, data: newCert, message: 'Certificate generated, but PDF or email delivery failed.', emailSent: false });
     }
   }
 

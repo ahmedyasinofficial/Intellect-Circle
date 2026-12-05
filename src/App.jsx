@@ -8,6 +8,7 @@ import { pageMetadata } from '../lib/site-seo.js'
 
 const About = lazy(() => import('./pages/About'));
 const Sessions = lazy(() => import('./pages/Sessions'));
+const ReadingCircle = lazy(() => import('./pages/ReadingCircle'));
 const Team = lazy(() => import('./pages/Team'));
 const Apply = lazy(() => import('./pages/Apply'));
 const Contact = lazy(() => import('./pages/Contact'));
@@ -81,6 +82,7 @@ function App() {
     const path = getEffectivePath();
     if (path === '/about') return 'about';
     if (path === '/sessions') return 'sessions';
+    if (path === '/reading-circle') return 'reading-circle';
     if (path === '/team' || path === '/hierarchy') return 'team';
     if (path === '/apply') return 'apply';
     if (path === '/contact') return 'contact';
@@ -152,6 +154,7 @@ function App() {
       const path = getEffectivePath();
       if (path === '/about') setCurrentPage('about');
       else if (path === '/sessions') setCurrentPage('sessions');
+      else if (path === '/reading-circle') setCurrentPage('reading-circle');
       else if (path === '/team' || path === '/hierarchy') setCurrentPage('team');
       else if (path === '/apply') setCurrentPage('apply');
       else if (path === '/contact') setCurrentPage('contact');
@@ -187,7 +190,7 @@ function App() {
   // Ensure invalid paths redirect to home in history
   useEffect(() => {
     const path = getEffectivePath();
-    const validPaths = ['/', '/about', '/sessions', '/team', '/hierarchy', '/apply', '/contact', '/assistant', '/ai', '/admin', '/verify', '/blog'];
+    const validPaths = ['/', '/about', '/sessions', '/reading-circle', '/team', '/hierarchy', '/apply', '/contact', '/assistant', '/ai', '/admin', '/verify', '/blog'];
     if (!validPaths.includes(path) && !path.startsWith('/verify/') && !path.startsWith('/blog/')) {
       if (window.location.hash && window.location.hash.startsWith('#/')) {
         window.location.hash = '#/';
@@ -318,6 +321,8 @@ function App() {
         return <About data={data} navigateTo={navigateTo} />;
       case 'sessions':
         return <Sessions data={data} navigateTo={navigateTo} />;
+      case 'reading-circle':
+        return <ReadingCircle />;
       case 'team':
         return <Team data={data} submitContact={submitContact} />;
       case 'apply':
@@ -336,6 +341,11 @@ function App() {
             onLogin={handleAdminLogin}
             onLogout={handleAdminLogout}
             refreshData={setAdminData}
+            onFeaturedPosterChange={featuredPosterUrl => {
+              const update = previous => ({ ...(previous || data), home: { ...(previous || data).home, featuredPosterUrl } });
+              setData(update);
+              setAdminData(update);
+            }}
             navigateTo={navigateTo}
           />
         );

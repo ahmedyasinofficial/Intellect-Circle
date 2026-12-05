@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { canAccess, getAuthenticatedUser, logActivity } from '../lib/_auth-middleware.js';
+import { canAccess, getAuthenticatedUser, getServiceClient, logActivity } from '../lib/_auth-middleware.js';
 
 async function handleSetupDb(req, res) {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -172,6 +172,33 @@ export default async function handler(req, res) {
     return handleSetupDb(req, res);
   }
   if (req.method !== 'POST') return res.status(405).end();
+
+  if (action === 'featured-poster') {
+    if (!canAccess(user, 'sessions')) return res.status(403).json({ error: 'Session permission required.' });
+    const { posterUrl } = req.body || {};
+    if (typeof posterUrl !== 'string' || posterUrl.length > 2048) {
+      return res.status(400).json({ error: 'Choose a valid poster image.' });
+    }
+    if (posterUrl) {
+      try {
+        const poster = new URL(posterUrl, 'https://intellectcircle.dpdns.org');
+        const extension = /\.(?:png|jpe?g|webp|avif|gif|bmp)$/i;
+        if (poster.protocol !== 'https:' || poster.username || poster.password || !extension.test(poster.pathname)) {
+          return res.status(400).json({ error: 'Choose a valid raster image from the Media Library.' });
+        }
+      } catch {
+        return res.status(400).json({ error: 'Choose a valid poster image.' });
+      }
+    }
+    const supabase = getServiceClient();
+    const { error } = await supabase.from('site_settings').upsert({ id: 1, featured_poster_url: posterUrl || null });
+    if (error) {
+      console.error('Featured poster save failed:', error.message);
+      return res.status(503).json({ error: 'Could not save the featured poster. Check the site settings migration.' });
+    }
+    await logActivity(user.email, posterUrl ? 'Publish Featured Poster' : 'Remove Featured Poster', 'Updated homepage featured media.');
+    return res.status(200).json({ success: true, posterUrl });
+  }
 
   const { admin, home, about, contact, seo } = req.body || {};
   const requirements = [

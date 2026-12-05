@@ -67,6 +67,15 @@ function Header({ currentPage, navigateTo }) {
             </li>
             <li>
               <a
+                href="/reading-circle"
+                onClick={(e) => { e.preventDefault(); handleNavClick('reading-circle'); }}
+                className={`nav-link ${currentPage === 'reading-circle' ? 'active' : ''}`}
+              >
+                Reading Circle
+              </a>
+            </li>
+            <li>
+              <a
                 href="/blog"
                 onClick={(e) => { e.preventDefault(); handleNavClick('blog'); }}
                 className={`nav-link ${currentPage === 'blog' ? 'active' : ''}`}

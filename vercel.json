@@ -14,7 +14,7 @@
     { "source": "/api/activity-log", "destination": "/api/analytics?action=activity-log" },
     { "source": "/api/setup-db", "destination": "/api/settings?action=setup-db" },
     { "source": "/api/:path*", "destination": "/api/:path*" },
-    { "source": "/:page(about|sessions|hierarchy|apply|contact|blog|assistant|verify|admin)", "destination": "/seo/:page.html" },
+    { "source": "/:page(about|sessions|reading-circle|hierarchy|apply|contact|blog|assistant|verify|admin)", "destination": "/seo/:page.html" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }

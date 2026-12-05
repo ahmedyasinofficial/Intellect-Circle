@@ -78,3 +78,9 @@ For an existing deployment, use [the upgrade SQL](supabase/migrations/2026120600
 - Review Storage Settings and the limits of the `media` and `media-files` buckets. The browser uploads directly to Supabase, and transfers over 6 MiB use resumable uploads. Supabase's actual global and bucket limits determine the permitted size below the 50 GB transfer ceiling. Raster images can be inserted into public content. Other formats stay in the private media library as downloads.
 - Browse a public page after deployment, then confirm that both analytics totals load in the admin dashboard. Verify one valid certificate through its public URL and test a media upload and authenticated download. Check an existing historical certificate in Supabase before deployment if it was previously stored only in the local JSON or public PDF folder.
 - The Vercel build regenerates the public sitemap and social metadata using the CMS settings available at build time. Browser metadata reflects CMS edits immediately after refresh. A new deployment refreshes the static metadata and sitemap for crawlers.
+
+### Featured Session poster
+
+Apply [the poster migration](supabase/migrations/202612060002_featured_poster.sql) before deploying the poster editor. In Admin, open **Sessions → Featured Poster**. Publishing an image shows it in the homepage’s Featured Session section. Removing the image returns the section to the normal session schedule.
+
+Certificate PDFs read their template from the application's public assets and may use PNG or JPEG signatures from public uploads or the Supabase media bucket. If existing signatures use another trusted HTTPS asset host, add its exact origin to the comma-separated `CERTIFICATE_ASSET_ORIGINS` server setting before deployment.

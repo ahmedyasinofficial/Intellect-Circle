@@ -1319,6 +1319,23 @@ img {
   font-weight: bold;
 }
 
+.featured-home-poster {
+  display: grid;
+  place-items: center;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.featured-home-poster img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: min(80vh, 780px);
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+}
+
 /* Blog recap styling */
 .blog-grid {
   display: grid;

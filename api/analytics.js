@@ -41,7 +41,7 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const { path, visitorId } = req.body || {};
       if (typeof path !== 'string' || path.length > 400 ||
-          !/^\/(?:$|(?:about|sessions|hierarchy|apply|contact|assistant|verify|blog)(?:\/[\w%.-]+)?$)/.test(path)) {
+          !/^\/(?:$|(?:about|sessions|reading-circle|hierarchy|apply|contact|assistant|verify|blog)(?:\/[\w%.-]+)?$)/.test(path)) {
         return res.status(400).json({ error: 'Invalid public page path.' });
       }
 

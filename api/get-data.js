@@ -225,7 +225,8 @@ export default async function handler(req, res) {
         subheadline: homeContentRes.data?.cta_subheadline || 'Applications are open for our upcoming cohort.',
         buttonLabel: homeContentRes.data?.cta_button_label || 'Apply for Membership'
       },
-      featuredSessionId: ''
+      featuredSessionId: '',
+      featuredPosterUrl: siteSettings.featured_poster_url || ''
     };
 
     // Format about page

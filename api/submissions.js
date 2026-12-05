@@ -90,7 +90,7 @@ https://intellectcircle.dpdns.org`;
       <p style="color: #c9a84c; margin: 6px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;">Application Received</p>
     </div>
     <div style="padding: 30px 24px; color: #1e293b; line-height: 1.6;">
-      <p style="font-size: 16px; margin-top: 0;">Dear <strong>${name}</strong>,</p>
+      <p style="font-size: 16px; margin-top: 0;">Dear <strong>${escapeHtml(name)}</strong>,</p>
       <p style="font-size: 15px; color: #475569;">Thank you for applying to join Intellect Circle. We have received your application, and our selection committee is currently reviewing your profile.</p>
 
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #c9a84c; border-radius: 6px; padding: 18px 20px; margin: 24px 0;">
@@ -219,6 +219,21 @@ async function processPendingWelcomeEmails(supabase) {
   }
 }
 
+function boundedText(value, limit) {
+  return typeof value === 'string' && value.trim().length <= limit ? value.trim() : '';
+}
+
+function validEmail(value) {
+  const email = boundedText(value, 254).toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])
+  );
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -253,9 +268,17 @@ export default async function handler(req, res) {
 
   try {
     if (action === 'submit-application') {
-      const application = req.body;
-      if (!application) {
-        return res.status(400).json({ error: 'Missing request body' });
+      const application = req.body || {};
+      const name = boundedText(application.name, 150);
+      const email = validEmail(application.email);
+      const mobile = boundedText(application.mobileNumber, 40);
+      const age = Number(application.age);
+      const city = boundedText(application.city, 150);
+      const occupation = boundedText(application.occupation, 200);
+      const motivation = boundedText(application.whyJoin, 6000);
+      if (!name || !email || !mobile || !Number.isInteger(age) || age < 17 || age > 30 ||
+          !city || !occupation || motivation.length < 30) {
+        return res.status(400).json({ error: 'Enter valid contact details, age, city, occupation and motivation.' });
       }
 
       // Insert application row with welcome email status and schedule
@@ -269,15 +292,14 @@ export default async function handler(req, res) {
         },
         body: JSON.stringify({
           type: 'application',
-          name: application.name,
-          email: application.email,
-          mobile_number: application.mobileNumber,
-          age: parseInt(application.age, 10) || null,
-          city: application.city,
-          occupation: application.occupation,
-          why_join: application.whyJoin,
-          heard_about: application.heardAboutCombined,
-          created_at: application.submittedAt || new Date().toISOString(),
+          name,
+          email,
+          mobile_number: mobile,
+          age,
+          city,
+          occupation,
+          why_join: motivation,
+          heard_about: boundedText(application.heardAboutCombined, 300),
           welcome_email_status: 'pending',
           welcome_email_send_after: new Date(Date.now() + 3600 * 1000).toISOString() // 1 hour from now
         })
@@ -290,7 +312,7 @@ export default async function handler(req, res) {
 
       // Send auto-acknowledgement / receipt email immediately
       try {
-        await sendReceiptEmail({ name: application.name, email: application.email });
+        await sendReceiptEmail({ name, email });
       } catch (emailErr) {
         console.error('[Receipt Email Error] Auto-acknowledgement email delivery failed:', emailErr.message || emailErr);
       }
@@ -299,9 +321,12 @@ export default async function handler(req, res) {
     }
 
     if (action === 'submit-contact') {
-      const contactMsg = req.body;
-      if (!contactMsg) {
-        return res.status(400).json({ error: 'Missing request body' });
+      const contactMsg = req.body || {};
+      const name = boundedText(contactMsg.name, 150);
+      const email = validEmail(contactMsg.email);
+      const message = boundedText(contactMsg.message, 6000);
+      if (!name || !email || message.length < 10) {
+        return res.status(400).json({ error: 'Enter a valid name, email address, and message.' });
       }
 
       // Insert contact inquiry row
@@ -315,10 +340,9 @@ export default async function handler(req, res) {
         },
         body: JSON.stringify({
           type: 'contact',
-          name: contactMsg.name,
-          email: contactMsg.email,
-          message: contactMsg.message,
-          created_at: contactMsg.submittedAt || new Date().toISOString()
+          name,
+          email,
+          message
         })
       });
 
