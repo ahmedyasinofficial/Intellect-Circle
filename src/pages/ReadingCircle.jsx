@@ -2,6 +2,79 @@ import React from 'react';
 import { readingCircleContent } from '../../lib/reading-circle.js';
 import '../components/ReadingCircle.css';
 
+const sessionDateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' });
+
+function SessionRecap({ book, heading: Heading }) {
+  const date = Date.parse(book.sessionDate);
+  return (
+    <>
+      {book.sessionTitle && <Heading>{book.sessionTitle}</Heading>}
+      {Number.isFinite(date) && <time className="reading-circle-date" dateTime={book.sessionDate}>{sessionDateFormat.format(date)}</time>}
+      {book.sessionWriteUp.split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => (
+        <p className="reading-circle-write-up" key={index}>{paragraph}</p>
+      ))}
+    </>
+  );
+}
+
+function DiscussionQuestions({ questions }) {
+  return <ol>{questions.map((question, index) => <li key={index}>{question}</li>)}</ol>;
+}
+
+function PhotoGallery({ photos }) {
+  return (
+    <div className="reading-circle-gallery">
+      {photos.map((image, index) => (
+        <a key={index} href={image.url} target="_blank" rel="noopener noreferrer">
+          <img src={image.url} alt={image.alt} loading="lazy" decoding="async" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function BookArchive({ page }) {
+  return (
+    <section className="section reading-circle-archive" aria-labelledby="reading-circle-archive">
+      <div className="container">
+        <h2 id="reading-circle-archive">{page.archiveTitle || 'Previous books'}</h2>
+        {page.archiveIntroduction && <p className="reading-circle-write-up">{page.archiveIntroduction}</p>}
+        <div className="reading-circle-archive-list">
+          {page.archive.map(book => (
+            <details className="reading-circle-archived-book" key={book.id}>
+              <summary>
+                {book.coverUrl && <img src={book.coverUrl} alt={book.coverAlt || ''} loading="lazy" decoding="async" />}
+                <span>
+                  <span className="reading-circle-archive-book-title">{book.bookTitle}</span>
+                  {book.bookAuthor && <span className="reading-circle-author">by {book.bookAuthor}</span>}
+                </span>
+                <span className="reading-circle-archive-arrow" aria-hidden="true">⌄</span>
+              </summary>
+              <div className="reading-circle-archive-details">
+                {book.bookDescription && <p className="reading-circle-write-up">{book.bookDescription}</p>}
+                <SessionRecap book={book} heading="h3" />
+                {book.questions.length > 0 && (
+                  <>
+                    <h3>{book.discussionTitle || 'Discussion questions'}</h3>
+                    <DiscussionQuestions questions={book.questions} />
+                  </>
+                )}
+                {book.gallery.length > 0 && (
+                  <>
+                    <h3>{book.galleryTitle || 'Reading Circle photos'}</h3>
+                    <PhotoGallery photos={book.gallery} />
+                  </>
+                )}
+                {book.publisherUrl && <a href={book.publisherUrl} target="_blank" rel="noopener noreferrer">About the book</a>}
+              </div>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function ReadingCircle({ content, navigateTo }) {
   const page = readingCircleContent(content);
 
@@ -18,7 +91,7 @@ export default function ReadingCircle({ content, navigateTo }) {
                   {page.joinLabel}
                 </a>
               )}
-              <a className="btn btn-outline" href="#featured-book">Explore the book</a>
+              {page.bookLinkLabel && <a className="btn btn-outline" href="#featured-book">{page.bookLinkLabel}</a>}
             </div>
           </div>
         </div>
@@ -34,14 +107,8 @@ export default function ReadingCircle({ content, navigateTo }) {
           <div className="reading-circle-book">
             <h2 id="reading-circle-book">{page.bookTitle}</h2>
             {page.bookAuthor && <p className="reading-circle-author">by {page.bookAuthor}</p>}
-            {(page.sessionTitle || page.sessionWriteUp) && (
-              <>
-                {page.sessionTitle && <h3>{page.sessionTitle}</h3>}
-                {page.sessionWriteUp.split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => (
-                  <p className="reading-circle-write-up" key={index}>{paragraph}</p>
-                ))}
-              </>
-            )}
+            {page.bookDescription && <p className="reading-circle-write-up">{page.bookDescription}</p>}
+            <SessionRecap book={page} heading="h3" />
             <div className="reading-circle-actions">
               <a href="https://www.instagram.com/intellectcircle/reels/" target="_blank" rel="noopener noreferrer">Intellect Circle on Instagram</a>
               {page.publisherUrl && <a href={page.publisherUrl} target="_blank" rel="noopener noreferrer">About the book</a>}
@@ -54,9 +121,7 @@ export default function ReadingCircle({ content, navigateTo }) {
         <section className="section reading-circle-discussion" aria-labelledby="reading-circle-questions">
           <div className="container">
             <h2 id="reading-circle-questions">{page.discussionTitle || 'Discussion questions'}</h2>
-            <ol>
-              {page.questions.map((question, index) => <li key={index}>{question}</li>)}
-            </ol>
+            <DiscussionQuestions questions={page.questions} />
           </div>
         </section>
       )}
@@ -64,15 +129,11 @@ export default function ReadingCircle({ content, navigateTo }) {
       {!!page.gallery.length && (
         <section className="section container" aria-labelledby="reading-circle-gallery">
           <h2 id="reading-circle-gallery">{page.galleryTitle || 'Reading Circle photos'}</h2>
-          <div className="reading-circle-gallery">
-            {page.gallery.map((image, index) => (
-              <a key={index} href={image.url} target="_blank" rel="noopener noreferrer">
-                <img src={image.url} alt={image.alt} loading="lazy" decoding="async" />
-              </a>
-            ))}
-          </div>
+          <PhotoGallery photos={page.gallery} />
         </section>
       )}
+
+      {page.archive.length > 0 && <BookArchive page={page} />}
 
       {page.membershipLabel && (
         <section className="section reading-circle-membership">

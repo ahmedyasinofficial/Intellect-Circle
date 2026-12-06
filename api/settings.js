@@ -217,7 +217,13 @@ export default async function handler(req, res) {
     const { error } = await supabase.from('site_settings').upsert({ id: 1, featured_poster_url: posterUrl || null });
     if (error) {
       console.error('Featured poster save failed:', error.message);
-      return res.status(503).json({ error: 'Could not save the featured poster. Check the site settings migration.' });
+      const missingColumn = ['PGRST204', '42703'].includes(error.code) &&
+        error.message?.includes('featured_poster_url');
+      return res.status(503).json({
+        error: missingColumn
+          ? 'Could not save the featured poster. Apply the featured poster migration (202612060002_featured_poster.sql) in Supabase.'
+          : 'Could not save the featured poster. Try again or check the site settings error in the server logs.'
+      });
     }
     await logActivity(user.email, posterUrl ? 'Publish Featured Poster' : 'Remove Featured Poster', 'Updated homepage featured media.');
     return res.status(200).json({ success: true, posterUrl });

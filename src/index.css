@@ -6593,6 +6593,41 @@ object {
 }
 
 
+.reading-circle-editor-form {
+  min-width: 0;
+  border: 0;
+}
+
+.reading-circle-editor-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.reading-circle-editor-heading .admin-box-title {
+  margin: 0;
+}
+
+.reading-circle-editor-book {
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.reading-circle-editor-book summary {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.reading-circle-editor-book[open] summary {
+  margin-bottom: 1rem;
+}
+
 .reading-circle-editor-actions {
   display: flex;
   flex-wrap: wrap;

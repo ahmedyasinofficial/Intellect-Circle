@@ -9,6 +9,7 @@ export default function FeaturedPosterForm({ posterUrl, token, openMediaLibrary,
 
   const chooseFile = (event) => {
     const photo = event.target.files?.[0];
+    event.target.value = '';
     if (photo) {
       setFile(photo);
       setFeedback(null);
