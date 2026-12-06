@@ -235,7 +235,7 @@ function App() {
 
   useEffect(() => {
     const article = currentPage === 'blog' ? data.blog?.find(post => String(post.id) === blogPostId) : null;
-    const metadata = pageMetadata(currentPage, data.seo, article);
+    const metadata = pageMetadata(currentPage, data.seo, article, data.readingCircle);
     document.title = currentPage === 'admin' ? 'Admin | Intellect Circle' : metadata.title;
 
     function updateTag(tag, key, name, field, value) {
@@ -260,7 +260,25 @@ function App() {
     updateTag('meta', 'property', 'og:url', 'content', metadata.canonical);
     updateTag('meta', 'property', 'og:type', 'content', metadata.type);
     updateTag('meta', 'name', 'twitter:card', 'content', 'summary_large_image');
-  }, [currentPage, blogPostId, data.seo, data.blog]);
+    const imageAltTags = [
+      ['property', 'og:image:alt'],
+      ['name', 'twitter:image:alt']
+    ];
+    imageAltTags.forEach(([key, value]) => {
+      if (metadata.imageAlt) updateTag('meta', key, value, 'content', metadata.imageAlt);
+      else document.head.querySelector(`meta[${key}="${value}"]`)?.remove();
+    });
+    const schema = document.getElementById('page-structured-data');
+    if (metadata.structuredData) {
+      const script = schema || document.createElement('script');
+      script.id = 'page-structured-data';
+      script.type = 'application/ld+json';
+      script.textContent = JSON.stringify(metadata.structuredData);
+      if (!schema) document.head.appendChild(script);
+    } else {
+      schema?.remove();
+    }
+  }, [currentPage, blogPostId, data.seo, data.blog, data.readingCircle]);
 
   const saveDatabase = async (patch, { persist = true } = {}) => {
     if (persist) {
@@ -322,7 +340,7 @@ function App() {
       case 'sessions':
         return <Sessions data={data} navigateTo={navigateTo} />;
       case 'reading-circle':
-        return <ReadingCircle />;
+        return <ReadingCircle content={data.readingCircle} navigateTo={navigateTo} />;
       case 'team':
         return <Team data={data} submitContact={submitContact} />;
       case 'apply':
@@ -341,6 +359,11 @@ function App() {
             onLogin={handleAdminLogin}
             onLogout={handleAdminLogout}
             refreshData={setAdminData}
+            onReadingCircleChange={readingCircle => {
+              const update = previous => ({ ...(previous || data), readingCircle });
+              setData(update);
+              setAdminData(update);
+            }}
             onFeaturedPosterChange={featuredPosterUrl => {
               const update = previous => ({ ...(previous || data), home: { ...(previous || data).home, featuredPosterUrl } });
               setData(update);

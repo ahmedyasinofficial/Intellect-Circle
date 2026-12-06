@@ -1,50 +1,90 @@
 import React from 'react';
+import { readingCircleContent } from '../../lib/reading-circle.js';
 import '../components/ReadingCircle.css';
 
-const book = {
-  title: 'Tuesdays with Morrie',
-  author: 'Mitch Albom',
-  cover: 'https://images4.penguinrandomhouse.com/cover/9780767905923',
-  publisher: 'https://www.penguinrandomhouse.com/books/1588/tuesdays-with-morrie-by-mitch-albom/'
-};
+export default function ReadingCircle({ content, navigateTo }) {
+  const page = readingCircleContent(content);
 
-export default function ReadingCircle() {
   return (
     <div className="reading-circle">
-      <section className="reading-circle-hero">
-        <div className="container reading-circle-hero-inner">
-          <h1>Reading Circle</h1>
-          <p>Read a book together. Bring a passage, a question, or a different way of seeing it.</p>
-          <a className="btn btn-outline reading-circle-hero-link" href="#first-session">Explore our first read <span aria-hidden="true">↓</span></a>
-        </div>
-      </section>
-
-      <section className="container reading-circle-selection" id="first-session" aria-labelledby="first-book">
-        <div className="reading-circle-cover">
-          <img src={book.cover} alt={`Book cover of ${book.title} by ${book.author}`} width="320" height="464" decoding="async" />
-        </div>
-        <div className="reading-circle-book">
-          <p className="reading-circle-kicker">First reading circle session</p>
-          <h2 id="first-book">{book.title}</h2>
-          <p className="reading-circle-author">by {book.author}</p>
-          <p>We opened the Reading Circle with Mitch Albom’s memoir about reconnecting with his former professor, Morrie Schwartz. Their Tuesday visits turn into conversations about relationships, mortality, and what matters most in a life.</p>
-          <div className="reading-circle-actions">
-            <a className="btn btn-primary" href="https://www.instagram.com/intellectcircle/reels/" target="_blank" rel="noopener noreferrer">Intellect Circle on Instagram</a>
-            <a href={book.publisher} target="_blank" rel="noopener noreferrer">About the book</a>
+      <section className="section reading-circle-hero">
+        <div className="container">
+          <div className="section-header">
+            <h1>{page.pageTitle}</h1>
+            {page.introduction && <p>{page.introduction}</p>}
+            <div className="reading-circle-actions">
+              {page.joinUrl && (
+                <a className="btn btn-accent" href={page.joinUrl} target="_blank" rel="noopener noreferrer">
+                  {page.joinLabel}
+                </a>
+              )}
+              <a className="btn btn-outline" href="#featured-book">Explore the book</a>
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="reading-circle-discussion" aria-labelledby="discussion-title">
-        <div className="container">
-          <h2 id="discussion-title">Questions to take into the discussion</h2>
-          <ol>
-            <li>What makes the Tuesday visits meaningful to both Mitch and Morrie?</li>
-            <li>How does Morrie’s view of a good life differ from what Mitch values at the start of the book?</li>
-            <li>Which idea from their conversations would you bring into your own life?</li>
-          </ol>
+      <section className="section container" id="featured-book" aria-labelledby="reading-circle-book">
+        <div className={`reading-circle-selection${page.coverUrl ? ' has-cover' : ''}`}>
+          {page.coverUrl && (
+            <div className="reading-circle-cover">
+              <img src={page.coverUrl} alt={page.coverAlt || `Cover of ${page.bookTitle}`} width="320" height="464" decoding="async" />
+            </div>
+          )}
+          <div className="reading-circle-book">
+            <h2 id="reading-circle-book">{page.bookTitle}</h2>
+            {page.bookAuthor && <p className="reading-circle-author">by {page.bookAuthor}</p>}
+            {(page.sessionTitle || page.sessionWriteUp) && (
+              <>
+                {page.sessionTitle && <h3>{page.sessionTitle}</h3>}
+                {page.sessionWriteUp.split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => (
+                  <p className="reading-circle-write-up" key={index}>{paragraph}</p>
+                ))}
+              </>
+            )}
+            <div className="reading-circle-actions">
+              <a href="https://www.instagram.com/intellectcircle/reels/" target="_blank" rel="noopener noreferrer">Intellect Circle on Instagram</a>
+              {page.publisherUrl && <a href={page.publisherUrl} target="_blank" rel="noopener noreferrer">About the book</a>}
+            </div>
+          </div>
         </div>
       </section>
+
+      {!!page.questions.length && (
+        <section className="section reading-circle-discussion" aria-labelledby="reading-circle-questions">
+          <div className="container">
+            <h2 id="reading-circle-questions">{page.discussionTitle || 'Discussion questions'}</h2>
+            <ol>
+              {page.questions.map((question, index) => <li key={index}>{question}</li>)}
+            </ol>
+          </div>
+        </section>
+      )}
+
+      {!!page.gallery.length && (
+        <section className="section container" aria-labelledby="reading-circle-gallery">
+          <h2 id="reading-circle-gallery">{page.galleryTitle || 'Reading Circle photos'}</h2>
+          <div className="reading-circle-gallery">
+            {page.gallery.map((image, index) => (
+              <a key={index} href={image.url} target="_blank" rel="noopener noreferrer">
+                <img src={image.url} alt={image.alt} loading="lazy" decoding="async" />
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {page.membershipLabel && (
+        <section className="section reading-circle-membership">
+          <div className="container">
+            <a className="btn btn-outline" href="/apply" onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigateTo('apply');
+            }}>{page.membershipLabel}</a>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

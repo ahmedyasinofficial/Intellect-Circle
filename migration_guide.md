@@ -84,3 +84,8 @@ For an existing deployment, use [the upgrade SQL](supabase/migrations/2026120600
 Apply [the poster migration](supabase/migrations/202612060002_featured_poster.sql) before deploying the poster editor. In Admin, open **Sessions → Featured Poster**. Publishing an image shows it in the homepage’s Featured Session section. Removing the image returns the section to the normal session schedule.
 
 Certificate PDFs read their template from the application's public assets and may use PNG or JPEG signatures from public uploads or the Supabase media bucket. If existing signatures use another trusted HTTPS asset host, add its exact origin to the comma-separated `CERTIFICATE_ASSET_ORIGINS` server setting before deployment.
+
+
+### Reading Circle
+
+Apply [the Reading Circle migration](supabase/migrations/202612060003_reading_circle.sql) before deploying the Reading Circle editor. In Admin, open **Reading Circle** to edit the WhatsApp invitation, featured book, session write-up, questions, gallery, and search preview. The public page updates after saving. Vercel rebuilds the crawler-facing HTML and static social metadata on deployment.

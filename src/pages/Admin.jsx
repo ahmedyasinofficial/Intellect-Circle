@@ -1,3 +1,4 @@
+import ReadingCircleEditor from '../components/ReadingCircleEditor';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import logoImage from '../assets/logo.png';
 import { supabase, isSupabaseConfigured } from '../supabase';
@@ -18,7 +19,7 @@ import {
   SearchIcon, LockIcon
 } from '../components/Icons';
 
-function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLogout, refreshData, onFeaturedPosterChange, navigateTo = () => (window.location.hash = '#/') }) {
+function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLogout, refreshData, onFeaturedPosterChange, onReadingCircleChange, navigateTo = () => (window.location.hash = '#/') }) {
   const admin = data.admin || {};
   const team = data.team || [];
   const sessions = data.sessions || [];
@@ -2168,6 +2169,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
     // Search admin pages (navigation targets)
     const pages = [
       { key: 'overview',         label: 'Overview Dashboard',        keywords: ['overview', 'dashboard', 'stats', 'home', 'summary', 'monitor'] },
+      { key: 'reading-circle', label: 'Reading Circle', keywords: ['reading circle', 'book', 'whatsapp', 'gallery'] },
       { key: 'content_website',  label: 'Website Content Editor',    keywords: ['website', 'content', 'hero', 'about', 'cta', 'homepage', 'text', 'edit'] },
       { key: 'media',            label: 'Media Library',             keywords: ['media', 'image', 'photo', 'upload', 'library', 'file'] },
       { key: 'subs',             label: 'Submissions & Applications',keywords: ['submissions', 'applications', 'applicant', 'contact', 'inquiries', 'forms'] },
@@ -2450,6 +2452,19 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
               <>
                 <span>Website Content</span>
                 {userAccessRole === 'blog_only' && <span style={{ marginLeft: 'auto', fontSize: '0.7rem' }}>🔒</span>}
+              </>
+            )}
+          </button>
+          <button
+            className={`sidebar-item-btn ${activeTab === 'reading-circle' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('reading-circle'); closeMobileSidebar(); }}
+            title="Reading Circle"
+          >
+            <BookOpenIcon />
+            {!isSidebarCollapsed && (
+              <>
+                <span>Reading Circle</span>
+                {!isPageAllowed('reading-circle') && <LockIcon style={{ marginLeft: 'auto', width: '11px', height: '11px', opacity: 0.5 }} />}
               </>
             )}
           </button>
@@ -2753,6 +2768,14 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           )}
 
           {/* TAB: WEBSITE CONTENT MANAGER */}
+          {activeTab === 'reading-circle' && (
+            <ReadingCircleEditor
+              content={data.readingCircle}
+              token={token}
+              openMediaLibrary={triggerMediaPicker}
+              onSave={onReadingCircleChange}
+            />
+          )}
           {(activeTab === 'content_website' || activeTab === 'text') && (
             <div className="website-content-manager-panel">
               <div className="admin-panel-header">
@@ -6313,6 +6336,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                   {[
                     ['overview', 'Overview Dashboard'],
                     ['content_website', 'Website Content Editor'],
+                    ['reading-circle', 'Reading Circle'],
                     ['media', 'Media Library'],
                     ['subs', 'Submissions & Applications'],
                     ['sessions', 'Sessions Manager'],
@@ -6476,6 +6500,7 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                   {[
                     ['overview', 'Overview Dashboard'],
                     ['content_website', 'Website Content'],
+                    ['reading-circle', 'Reading Circle'],
                     ['media', 'Media Library'],
                     ['subs', 'Submissions'],
                     ['sessions', 'Sessions'],

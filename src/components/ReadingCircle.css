@@ -1,81 +1,19 @@
 .reading-circle {
-  background: var(--accent-light);
+  background: var(--bg-color);
 }
 
-.reading-circle-hero {
-  padding-block: clamp(3.2rem, 7vw, 6rem);
-  background: #272c29;
-  color: var(--white);
-  border-bottom: 3px solid var(--accent-color);
+.reading-circle-hero,
+.reading-circle-discussion {
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border-color);
 }
 
-.reading-circle-hero-inner h1 {
-  color: inherit;
-  margin: 0 0 0.7rem;
+.reading-circle-hero .section-header {
+  margin-bottom: 0;
 }
 
-.reading-circle-hero-inner p {
-  max-width: 31rem;
-  color: #ede6d7;
-  font-size: clamp(1.05rem, 2vw, 1.25rem);
-  line-height: 1.5;
-}
-
-.reading-circle-hero-link {
-  color: var(--white);
-  border-color: #cdbf9c;
-}
-
-.reading-circle-hero-link:hover {
-  background: var(--white);
-  color: var(--primary-dark);
-}
-
-.reading-circle-selection {
-  display: grid;
-  grid-template-columns: minmax(11rem, 19rem) minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(2rem, 6vw, 5.5rem);
-  padding-block: clamp(2.7rem, 6vw, 5.2rem);
-  scroll-margin-top: calc(var(--header-height) + 1rem);
-}
-
-.reading-circle-cover {
-  display: grid;
-  place-items: center;
-  padding: clamp(1.2rem, 3vw, 2.35rem);
-  background: #eee6d5;
-  border-radius: var(--radius-lg);
-}
-
-.reading-circle-cover img {
-  display: block;
-  width: min(100%, 13.75rem);
-  height: auto;
-  border-radius: 0.2rem;
-  box-shadow: var(--shadow-lg);
-}
-
-.reading-circle-book p,
-.reading-circle-discussion li {
-  max-width: 58ch;
-  line-height: 1.65;
-}
-
-.reading-circle-book h2 {
-  line-height: 1.12;
-  margin-bottom: 0.4rem;
-}
-
-.reading-circle-kicker {
-  color: #795b19;
-  font-size: 0.92rem;
-  font-weight: 700;
-}
-
-.reading-circle-author {
-  color: var(--text-muted);
-  font-size: 1.1rem;
+.reading-circle-hero h1 {
+  margin-bottom: 0.65em;
 }
 
 .reading-circle-actions {
@@ -86,16 +24,84 @@
   margin-top: 1.35rem;
 }
 
-.reading-circle-actions a:not(.btn) {
-  color: #725519;
+.reading-circle-hero .reading-circle-actions {
+  justify-content: center;
+}
+
+.reading-circle-hero .btn-accent {
+  color: var(--primary-dark);
+}
+
+#featured-book {
+  scroll-margin-top: calc(var(--header-height) + 1rem);
+}
+
+.reading-circle-selection {
+  padding: clamp(1.15rem, 4vw, 3rem);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.reading-circle-selection.has-cover {
+  display: grid;
+  grid-template-columns: minmax(10rem, 18rem) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.25rem, 5vw, 4rem);
+}
+
+.reading-circle-cover {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  border-radius: var(--radius-md);
+  background: var(--primary-light);
+}
+
+.reading-circle-cover img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 320px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.reading-circle-book h2 {
+  line-height: 1.15;
+  margin-bottom: 0.4rem;
+}
+
+.reading-circle-book h3 {
+  margin: 1.2rem 0 0.5rem;
+}
+
+.reading-circle-author {
+  color: var(--text-muted);
+}
+
+.reading-circle-write-up,
+.reading-circle-discussion li {
+  max-width: 62ch;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.reading-circle-write-up {
+  white-space: pre-line;
+}
+
+.reading-circle-book .reading-circle-actions a {
+  color: var(--primary-dark);
   font-weight: 650;
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
 .reading-circle-discussion {
-  padding-block: clamp(2.4rem, 5vw, 4.2rem);
-  background: var(--surface-raised);
   border-top: 1px solid var(--border-color);
 }
 
@@ -107,12 +113,30 @@
   margin-top: 0.7rem;
 }
 
-@media (max-width: 650px) {
-  .reading-circle-selection {
+.reading-circle-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 1rem;
+}
+
+.reading-circle-gallery img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+}
+
+.reading-circle-membership {
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .reading-circle-selection.has-cover {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .reading-circle-cover {
-    max-width: 20rem;
+  .reading-circle-cover img {
+    max-height: 260px;
   }
 }

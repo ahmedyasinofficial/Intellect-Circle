@@ -6592,3 +6592,18 @@ object {
   }
 }
 
+
+.reading-circle-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+}
+
+.reading-circle-editor-thumbnail {
+  display: block;
+  max-width: 100%;
+  max-height: 8rem;
+  margin-top: 0.65rem;
+  border-radius: var(--radius-sm);
+}
