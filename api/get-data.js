@@ -1,3 +1,4 @@
+import { readingCircleContent } from '../lib/reading-circle.js';
 import { canAccess, getAuthenticatedUser } from '../lib/_auth-middleware.js';
 import { isUpcomingSession, scheduledSessionTime, sessionDisplayDate, sortPublicSessions } from '../lib/sessions.js';
 import { readFileSync } from 'fs';
@@ -20,6 +21,7 @@ function publicFallback() {
   const { upcoming, archive } = sortPublicSessions(sessions || []);
   return {
     home, about, seo, blog, contact,
+    readingCircle: readingCircleContent(defaultData.readingCircle),
     admin: {
       web3formsKey: admin?.web3formsKey,
       promotionNotice: admin?.promotionNotice,
@@ -398,6 +400,7 @@ export default async function handler(req, res) {
       sessions: privateRequest ? sessions : [...upcoming, ...archive],
       blog,
       contact,
+      readingCircle: readingCircleContent(siteSettings.reading_circle_content),
       ...(canAccess(user, 'subs') && { submissions: { applications, contacts, sessionRegistrations } })
     };
 

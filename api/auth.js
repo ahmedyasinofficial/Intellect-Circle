@@ -3,7 +3,7 @@ import { getAuthenticatedUser, getServiceClient } from '../lib/_auth-middleware.
 
 const allowedPages = new Set([
   'overview', 'sessions', 'blog', 'team', 'subs', 'media', 'seo', 'logs',
-  'certificates', 'content_website', 'contact', 'stats', 'system'
+  'certificates', 'content_website', 'reading-circle', 'contact', 'stats', 'system'
 ]);
 const fields = 'id,email,name,allowed_pages,auth_user_id';
 

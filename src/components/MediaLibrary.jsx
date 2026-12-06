@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { uploadMedia } from '../utils/uploadMedia';
 
 const isImage = item => Boolean(item?.url) && (
@@ -6,6 +6,7 @@ const isImage = item => Boolean(item?.url) && (
 );
 
 function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
+  const fileInput = useRef(null);
   const [mediaList, setMediaList] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -57,10 +58,9 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
   };
 
   const handleFileSelect = async (e) => {
-    const files = e.target.files;
-    if (files && files.length > 0) {
-      await uploadMultipleFiles(Array.from(files));
-    }
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length) await uploadMultipleFiles(files);
   };
 
   const uploadMultipleFiles = async (fileList) => {
@@ -162,7 +162,9 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
                 <line x1="12" y1="3" x2="12" y2="15"></line>
               </svg>
               <p style={{ margin: '6px 0', fontWeight: '500' }}>
-                Drag & Drop files here, or <label className="file-label-link" style={{ color: 'var(--accent-color)', cursor: 'pointer', textDecoration: 'underline' }}>browse<input type="file" multiple onChange={handleFileSelect} style={{ display: 'none' }} /></label>
+                Drag &amp; drop files here, or{' '}
+                <button type="button" className="media-browse-button" onClick={() => fileInput.current?.click()}>Browse files</button>
+                <input ref={fileInput} type="file" multiple onChange={handleFileSelect} hidden />
               </p>
               <span className="file-size-limit" style={{ fontSize: '0.82rem', color: '#718096' }}>All file types accepted. Your storage plan and bucket settings determine the maximum size.</span>
             </div>
@@ -170,6 +172,12 @@ function MediaLibrary({ onSelectImage, onClose, token, isEmbedded = false }) {
         </div>
 
         {uploadError && <p role="alert">{uploadError}</p>}
+
+        {onSelectImage && isImage(selectedItem) && (
+          <button type="button" className="btn btn-accent media-picker-mobile-action" onClick={() => onSelectImage(selectedItem.url)}>
+            Use Selected Image
+          </button>
+        )}
 
         {/* Search filter bar */}
         <div className="media-search-bar" style={{ marginTop: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '15px' }}>

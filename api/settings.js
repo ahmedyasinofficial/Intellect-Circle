@@ -1,3 +1,4 @@
+import { validateReadingCircle } from '../lib/reading-circle.js';
 import { createClient } from '@supabase/supabase-js';
 import { canAccess, getAuthenticatedUser, getServiceClient, logActivity } from '../lib/_auth-middleware.js';
 
@@ -173,6 +174,25 @@ export default async function handler(req, res) {
   }
   if (req.method !== 'POST') return res.status(405).end();
 
+  if (action === 'reading-circle') {
+    if (!canAccess(user, 'reading-circle')) return res.status(403).json({ error: 'Reading Circle permission required.' });
+    let readingCircle;
+    try {
+      const localOrigin = process.env.NODE_ENV === 'development' ? process.env.SUPABASE_URL : undefined;
+      readingCircle = validateReadingCircle(req.body, localOrigin);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    const supabase = getServiceClient();
+    const { error } = await supabase.from('site_settings').upsert({ id: 1, reading_circle_content: readingCircle });
+    if (error) {
+      console.error('Reading Circle save failed:', error.message);
+      return res.status(503).json({ error: 'Could not save Reading Circle. Check that the Reading Circle migration has been applied.' });
+    }
+    await logActivity(user.email, 'Update Reading Circle', 'Updated the public Reading Circle page.');
+    return res.status(200).json({ readingCircle });
+  }
+
   if (action === 'featured-poster') {
     if (!canAccess(user, 'sessions')) return res.status(403).json({ error: 'Session permission required.' });
     const { posterUrl } = req.body || {};
@@ -183,7 +203,10 @@ export default async function handler(req, res) {
       try {
         const poster = new URL(posterUrl, 'https://intellectcircle.dpdns.org');
         const extension = /\.(?:png|jpe?g|webp|avif|gif|bmp)$/i;
-        if (poster.protocol !== 'https:' || poster.username || poster.password || !extension.test(poster.pathname)) {
+        const localPoster = process.env.NODE_ENV === 'development' &&
+          poster.hostname === '127.0.0.1' && poster.origin === process.env.SUPABASE_URL &&
+          poster.pathname.startsWith('/storage/v1/object/public/media/');
+        if ((!localPoster && poster.protocol !== 'https:') || poster.username || poster.password || !extension.test(poster.pathname)) {
           return res.status(400).json({ error: 'Choose a valid raster image from the Media Library.' });
         }
       } catch {

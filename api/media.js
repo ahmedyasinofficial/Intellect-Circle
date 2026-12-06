@@ -28,7 +28,7 @@ function assetLocation(asset) {
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const user = await getAuthenticatedUser(req).catch(() => null);
-  const allowed = ['media', 'sessions', 'blog', 'team', 'certificates', 'content_website', 'system']
+  const allowed = ['media', 'sessions', 'blog', 'team', 'certificates', 'content_website', 'reading-circle', 'system']
     .some(page => canAccess(user, page));
   if (!allowed) return res.status(user ? 403 : 401).json({ error: 'Media permission required.' });
 
@@ -36,6 +36,7 @@ export default async function handler(req, res) {
   const { action, search, id: queryId } = req.query || {};
   const body = req.body || {};
 
+  let operation = 'manage the media library';
   try {
     if (req.method === 'GET' && action === 'download') {
       const { data: asset, error } = await supabase.from('media_library').select('*').eq('id', queryId).maybeSingle();
@@ -66,12 +67,14 @@ export default async function handler(req, res) {
       const { bucket, contentType, extension } = assetType(name, type);
       const storage = supabase.storage.from(bucket);
       if (action === 'create-upload') {
+        operation = 'open the storage bucket';
         const { data: bucketInfo, error: bucketError } = await supabase.storage.getBucket(bucket);
         if (bucketError) throw bucketError;
         if (bucketInfo.file_size_limit && size > bucketInfo.file_size_limit) {
           return res.status(413).json({ error: 'This file exceeds the configured storage bucket limit.' });
         }
         const key = `${user.id}/${randomUUID()}${extension ? '.' + extension : ''}`;
+        operation = 'authorize the upload';
         const { data, error } = await storage.createSignedUploadUrl(key);
         if (error) throw error;
         const signedUrl = new URL(data.signedUrl);
@@ -89,12 +92,14 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Invalid upload path.' });
       }
 
+      operation = 'verify the uploaded file';
       const { data: object, error: objectError } = await storage.info(path);
       if (objectError) throw objectError;
       if (Number(object.size) !== size || object.contentType !== contentType) {
         return res.status(400).json({ error: 'The uploaded file does not match the expected size or type.' });
       }
       const url = bucket === publicBucket ? storage.getPublicUrl(path).data.publicUrl : '';
+      operation = 'save the file to the Media Library';
       const { data: asset, error } = await supabase.from('media_library').upsert({
         name, url, size, mime_type: bucket === publicBucket ? contentType : (typeof type === 'string' ? type.slice(0, 150) : '') || 'application/octet-stream',
         storage_bucket: bucket, storage_path: path
@@ -127,7 +132,13 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed.' });
   } catch (error) {
-    console.error('Media request failed:', error.message);
-    return res.status(500).json({ error: 'Unable to complete the media request. Check storage setup and limits.' });
+    console.error(`Media request could not ${operation}:`, error.message);
+    if (operation === 'open the storage bucket') {
+      return res.status(503).json({ error: 'The upload storage bucket is unavailable. Check the project’s media buckets.' });
+    }
+    if (operation === 'save the file to the Media Library' && ['42703', 'PGRST204', '42P10'].includes(error.code)) {
+      return res.status(503).json({ error: 'The file reached storage, but the Media Library database needs its upload migration.' });
+    }
+    return res.status(500).json({ error: `Could not ${operation}. Try again or check the storage configuration.` });
   }
 }

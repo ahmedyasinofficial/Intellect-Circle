@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
     logo_url TEXT,
     web3forms_key TEXT,
     featured_poster_url TEXT,
+    reading_circle_content JSONB NOT NULL DEFAULT '{}'::jsonb,
     navigation_links JSONB DEFAULT '[]'::jsonb,
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     CONSTRAINT one_row CHECK (id = 1)
