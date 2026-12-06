@@ -1492,7 +1492,10 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       google_meet_link: '',
       notify_members: true,
       notify_timing: 'immediate',
-      notify_send_at: ''
+      notify_send_at: '',
+      reminder_10m_enabled: true,
+      reminder_10m_minutes: 10,
+      reminder_10m_audience: 'all'
     });
     setSessionSubTab('create');
   };
@@ -1511,7 +1514,10 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
       takeaways: s.takeaways || [],
       registration_link: s.registrationLink || s.registration_link || '',
       google_meet_link: s.googleMeetLink || s.meetLink || s.google_meet_link || '',
-      notify_members: false
+      notify_members: false,
+      reminder_10m_enabled: s.reminder_10m_enabled !== false,
+      reminder_10m_minutes: s.reminder_10m_minutes || 10,
+      reminder_10m_audience: s.reminder_10m_audience || 'all'
     });
     setSessionSubTab('create');
   };
@@ -3788,6 +3794,81 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
                                   ✉️ Emails will be sent to all members immediately when you click &quot;Save Session &amp; Announce&quot;.
                                 </p>
                               )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* ── Optional Pre-Session Auto Reminder ── */}
+                      {sessionForm.status === 'upcoming' && (
+                        <div className="form-group" style={{ gridColumn: '1 / -1', marginTop: '4px' }}>
+                          <label style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '12px',
+                            cursor: 'pointer',
+                            padding: '14px 16px',
+                            background: sessionForm.reminder_10m_enabled !== false ? '#f8fafc' : '#f1f5f9',
+                            border: `1px solid ${sessionForm.reminder_10m_enabled !== false ? '#94a3b8' : '#cbd5e1'}`,
+                            borderRadius: sessionForm.reminder_10m_enabled !== false ? '8px 8px 0 0' : '8px',
+                            transition: 'background 0.2s, border-color 0.2s'
+                          }}>
+                            <input
+                              type="checkbox"
+                              checked={sessionForm.reminder_10m_enabled !== false}
+                              onChange={(e) => setSessionForm({ ...sessionForm, reminder_10m_enabled: e.target.checked })}
+                              style={{ marginTop: '3px', width: '18px', height: '18px', accentColor: '#c9a84c', flexShrink: 0 }}
+                            />
+                            <div style={{ flex: 1 }}>
+                              <strong style={{ display: 'block', fontSize: '0.92rem', color: '#0b132b' }}>
+                                Automatic Pre-Session Reminder (Optional)
+                              </strong>
+                              <span style={{ fontSize: '0.82rem', color: '#64748b', lineHeight: 1.45, display: 'block', marginTop: '2px' }}>
+                                Automatically send a &quot;Starting Soon&quot; reminder email before the session begins.
+                              </span>
+                            </div>
+                          </label>
+
+                          {sessionForm.reminder_10m_enabled !== false && (
+                            <div style={{
+                              padding: '14px 16px',
+                              background: '#ffffff',
+                              border: '1px solid #cbd5e1',
+                              borderTop: 'none',
+                              borderRadius: '0 0 8px 8px',
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                              gap: '12px'
+                            }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                                  Send Reminder Before Start
+                                </label>
+                                <select
+                                  className="form-input"
+                                  value={sessionForm.reminder_10m_minutes || 10}
+                                  onChange={(e) => setSessionForm({ ...sessionForm, reminder_10m_minutes: parseInt(e.target.value, 10) || 10 })}
+                                >
+                                  <option value={5}>5 minutes before</option>
+                                  <option value={10}>10 minutes before</option>
+                                  <option value={15}>15 minutes before</option>
+                                  <option value={30}>30 minutes before</option>
+                                  <option value={60}>1 hour before</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                                  Reminder Audience
+                                </label>
+                                <select
+                                  className="form-input"
+                                  value={sessionForm.reminder_10m_audience || 'all'}
+                                  onChange={(e) => setSessionForm({ ...sessionForm, reminder_10m_audience: e.target.value })}
+                                >
+                                  <option value="all">Everyone (All Members &amp; Applicants)</option>
+                                  <option value="registered">Registered Attendees Only</option>
+                                </select>
+                              </div>
                             </div>
                           )}
                         </div>

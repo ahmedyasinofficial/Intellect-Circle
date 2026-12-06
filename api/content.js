@@ -191,7 +191,7 @@ export default async function handler(req, res) {
 
 
       if (req.method === 'POST') {
-        const { title, presenter, scheduled_at, time, format, summary, status, photo, takeaways, registration_link, google_meet_link, meet_link, meetLink, notifyMembers, notify_enabled, notify_timing, notify_send_at, reminder_10m_enabled, reminder_10m_minutes } = req.body;
+        const { title, presenter, scheduled_at, time, format, summary, status, photo, takeaways, registration_link, google_meet_link, meet_link, meetLink, notifyMembers, notify_enabled, notify_timing, notify_send_at, reminder_10m_enabled, reminder_10m_minutes, reminder_10m_audience } = req.body;
         if (!title || !presenter || !Number.isFinite(Date.parse(scheduled_at))) {
           return res.status(400).json({ error: 'Title, Presenter, and Scheduled Date are required.' });
         }
