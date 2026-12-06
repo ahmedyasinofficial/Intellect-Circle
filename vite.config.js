@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
@@ -59,7 +60,9 @@ function localApi() {
           }
 
           try {
-            const moduleUrl = pathToFileURL(resolve(server.config.root, 'api', `${name}.js`));
+            const filePath = resolve(server.config.root, 'api', `${name}.js`);
+            const moduleUrl = pathToFileURL(filePath);
+            moduleUrl.searchParams.set('t', String(statSync(filePath).mtimeMs));
             const { default: handler } = await import(moduleUrl.href);
             await handler(req, res);
           } catch (error) {

@@ -210,7 +210,7 @@ export default async function handler(req, res) {
         const reminderMinutes = parseInt(reminder_10m_minutes || '10', 10) || 10;
         const reminderAudience = reminder_10m_audience || 'all';
 
-        const { data, error } = await supabase.from('sessions').insert({
+        const insertPayload = {
           title,
           presenter,
           scheduled_at,
@@ -230,7 +230,16 @@ export default async function handler(req, res) {
           reminder_10m_minutes: reminderMinutes,
           reminder_10m_status: 'pending',
           reminder_10m_audience: reminderAudience
-        }).select().single();
+        };
+
+        let { data, error } = await supabase.from('sessions').insert(insertPayload).select().single();
+        if (error && /Could not find the '([^']+)' column of 'sessions'/.test(error.message)) {
+          const fallbackPayload = { ...insertPayload };
+          delete fallbackPayload.reminder_10m_audience;
+          const retry = await supabase.from('sessions').insert(fallbackPayload).select().single();
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) throw error;
         await logActivity(user.email, 'Create Session', `Scheduled session: ${title} by ${presenter}`);
 
@@ -293,7 +302,14 @@ export default async function handler(req, res) {
         if (reminder_10m_status !== undefined) updateData.reminder_10m_status = reminder_10m_status;
         if (reminder_10m_sent_at !== undefined) updateData.reminder_10m_sent_at = reminder_10m_sent_at;
         if (reminder_10m_audience !== undefined) updateData.reminder_10m_audience = reminder_10m_audience;
-        const { data, error } = await supabase.from('sessions').update(updateData).eq('id', id).select().single();
+        let { data, error } = await supabase.from('sessions').update(updateData).eq('id', id).select().single();
+        if (error && /Could not find the '([^']+)' column of 'sessions'/.test(error.message)) {
+          const fallbackUpdate = { ...updateData };
+          delete fallbackUpdate.reminder_10m_audience;
+          const retry = await supabase.from('sessions').update(fallbackUpdate).eq('id', id).select().single();
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) throw error;
         await logActivity(user.email, 'Update Session', `Updated session: ${data.title}`);
         return res.status(200).json({ success: true, data });
