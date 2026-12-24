@@ -2776,7 +2776,6 @@ function Admin({ data, saveDatabase, deleteSubmission, isLoggedIn, onLogin, onLo
           {/* TAB: WEBSITE CONTENT MANAGER */}
           {activeTab === 'reading-circle' && (
             <ReadingCircleEditor
-              content={data.readingCircle}
               token={token}
               openMediaLibrary={triggerMediaPicker}
               onSave={onReadingCircleChange}

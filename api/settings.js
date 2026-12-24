@@ -1,3 +1,4 @@
+import { handleInbox } from '../lib/reading-inbox.js';
 import { validateReadingCircle } from '../lib/reading-circle.js';
 import { createClient } from '@supabase/supabase-js';
 import { canAccess, getAuthenticatedUser, getServiceClient, logActivity } from '../lib/_auth-middleware.js';
@@ -173,6 +174,15 @@ export default async function handler(req, res) {
     return handleSetupDb(req, res);
   }
   if (req.method !== 'POST') return res.status(405).end();
+
+  if (action === 'reading-inbox') {
+    if (!canAccess(user, 'reading-circle')) return res.status(403).json({ error: 'Reading Circle permission required.' });
+    try {
+      return await handleInbox(getServiceClient(), req.body, res);
+    } catch {
+      return res.status(503).json({ error: 'Reading Circle inbox unavailable. Try again.' });
+    }
+  }
 
   if (action === 'reading-circle') {
     if (!canAccess(user, 'reading-circle')) return res.status(403).json({ error: 'Reading Circle permission required.' });

@@ -1,4 +1,5 @@
-import { readingCircleContent } from '../lib/reading-circle.js';
+import { listEntries, prefix } from '../lib/reading-inbox.js';
+import { publishedReadingCircle, readingCircleContent } from '../lib/reading-circle.js';
 import { canAccess, getAuthenticatedUser } from '../lib/_auth-middleware.js';
 import { isUpcomingSession, scheduledSessionTime, sessionDisplayDate, sortPublicSessions } from '../lib/sessions.js';
 import { readFileSync } from 'fs';
@@ -86,7 +87,8 @@ export default async function handler(req, res) {
       teamRes,
       sessionsRes,
       blogRes,
-      submissionsRes
+      submissionsRes,
+      approvedEntries
     ] = await Promise.all([
       supabase.from('site_settings').select('*').eq('id', 1).single(),
       supabase.from('homepage_content').select('*').eq('id', 1).single(),
@@ -106,7 +108,11 @@ export default async function handler(req, res) {
       supabase.from('blog').select('*').order('published_at', { ascending: false }),
       canAccess(user, 'subs')
         ? supabase.from('submissions').select('*').order('created_at', { ascending: false })
-        : { data: null }
+        : { data: null },
+      privateRequest ? [] : listEntries(supabase, null, true).catch(() => {
+        console.error('Could not load approved reading contributions.');
+        return [];
+      })
     ]);
 
     // Handle site settings
@@ -331,7 +337,7 @@ export default async function handler(req, res) {
             heardAboutCombined: row.heard_about,
             submittedAt: row.created_at
           });
-        } else if (row.type === 'contact') {
+        } else if (row.type === 'contact' && !row.message?.startsWith(prefix)) {
           contacts.push({
             id: row.id,
             name: row.name,
@@ -400,7 +406,7 @@ export default async function handler(req, res) {
       sessions: privateRequest ? sessions : [...upcoming, ...archive],
       blog,
       contact,
-      readingCircle: readingCircleContent(siteSettings.reading_circle_content),
+      readingCircle: publishedReadingCircle(siteSettings.reading_circle_content, approvedEntries),
       ...(canAccess(user, 'subs') && { submissions: { applications, contacts, sessionRegistrations } })
     };
 

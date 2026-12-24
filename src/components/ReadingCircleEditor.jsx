@@ -1,7 +1,26 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  contributionLimits, maxReadingCircleImages, readingCircleContent, readingCircleLimits, startNextReadingCircleBook
+  contributionLimits, emptyArchivedBook, maxReadingCircleImages, publishedReadingCircle, readingCircleLimits, startNextReadingCircleBook
 } from '../../lib/reading-circle.js';
+
+import ReadingInbox from './ReadingInbox';
+import './ReadingAdmin.css';
+
+async function readingRequest(token, action, body, signal) {
+  const response = await fetch('/api/settings?action=' + action, {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Could not update Reading Circle.');
+  return result;
+}
+
+const tabs = {
+  books: 'Bookshelf', sessions: 'Upcoming Sessions', rsvp: 'RSVPs',
+  reflections: 'Reader Reflections', quotes: 'Quote Wall', settings: 'Settings'
+};
 
 const heroFields = [
   ['pageTitle', 'Page title'], ['introduction', 'Introduction', 'textarea'],
@@ -60,31 +79,6 @@ function BookFields({ book, id, onChange, openMediaLibrary, titleRef }) {
         <textarea id={id + '-questions'} className="form-input" rows={5} value={book.questions.join('\n')}
           onChange={event => onChange('questions', event.target.value.split('\n'))} />
       </div>
-      {Object.entries(contributionLimits).map(([key, limit]) => (
-        <fieldset className="form-group" key={key}>
-          <legend>{key === 'quotes' ? 'Quote wall' : 'Reader reflections'}</legend>
-          {book[key].map((entry, index) => {
-            const change = patch => onChange(key, list => list.map((item, i) => i === index ? { ...item, ...patch } : item));
-            return (
-              <div className="form-group" key={index}>
-                <label className="form-label">{key === 'quotes' ? 'Quote author / source' : 'Reader display name'}
-                  <input className="form-input" value={entry.name} required maxLength={100}
-                    onChange={e => change({ name: e.target.value })} />
-                </label>
-                <label className="form-label">{key === 'quotes' ? 'Passage' : 'Reflection'}
-                  <textarea className="form-input" rows={3} value={entry.text} required maxLength={limit}
-                    onChange={e => change({ text: e.target.value })} />
-                </label>
-                <button type="button" className="btn btn-outline" onClick={() => onChange(key, book[key].filter((_, i) => i !== index))}>Remove entry</button>
-              </div>
-            );
-          })}
-          <button type="button" className="btn btn-outline" disabled={book[key].length >= 40}
-            onClick={() => onChange(key, [...book[key], { name: '', text: '' }])}>
-            {key === 'quotes' ? 'Add quote' : 'Add reflection'}
-          </button>
-        </fieldset>
-      ))}
       <Fields definitions={[[ 'galleryTitle', 'Gallery heading' ]]} id={id} values={book} onChange={onChange} />
       {book.gallery.map((photo, index) => {
         const photoId = id + '-photo-' + index;
@@ -115,111 +109,208 @@ function updateField(values, name, value) {
   return { ...values, [name]: typeof value === 'function' ? value(values[name]) : value };
 }
 
-export default function ReadingCircleEditor({ content, token, openMediaLibrary, onSave }) {
-  const [draft, setDraft] = useState(() => readingCircleContent(content));
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const titleRef = useRef(null);
+function ManualEntries({ book, kind: key, onChange }) {
+  const limit = contributionLimits[key];
+  return (
+    <fieldset className="form-group" key={key}>
+      <legend>{key === 'quotes' ? 'Quote wall' : 'Reader reflections'}</legend>
+      {book[key].map((entry, index) => {
+        const change = patch => onChange(key, list => list.map((item, i) => i === index ? { ...item, ...patch } : item));
+        return (
+          <div className="form-group" key={index}>
+            <label className="form-label">{key === 'quotes' ? 'Quote author / source' : 'Reader display name'}
+              <input className="form-input" value={entry.name} required maxLength={100}
+                onChange={e => change({ name: e.target.value })} />
+            </label>
+            <label className="form-label">{key === 'quotes' ? 'Passage' : 'Reflection'}
+              <textarea className="form-input" rows={3} value={entry.text} required maxLength={limit}
+                onChange={e => change({ text: e.target.value })} />
+            </label>
+            <button type="button" className="btn btn-outline" onClick={() => onChange(key, book[key].filter((_, i) => i !== index))}>Remove entry</button>
+          </div>
+        );
+      })}
+      <button type="button" className="btn btn-outline" disabled={book[key].length >= 40}
+        onClick={() => onChange(key, [...book[key], { name: '', text: '' }])}>
+        {key === 'quotes' ? 'Add quote' : 'Add reflection'}
+      </button>
+    </fieldset>
+  );
+}
 
-  const setField = (name, value) => setDraft(previous => updateField(previous, name, value));
-  const setArchivedField = (id, name, value) => setField('archive', previous => previous.map(book =>
+export default function ReadingCircleEditor({ token, openMediaLibrary, onSave }) {
+  const [tab, setTab] = useState('books');
+  const [saved, setSaved] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [entries, setEntries] = useState([]);
+  const [busy, setBusy] = useState(true);
+  const [feedback, setFeedback] = useState(null);
+  const [reload, setReload] = useState(0);
+  const titleRef = useRef(null);
+  const dirty = draft !== null;
+  const page = draft || saved;
+  const setField = (key, value) => setDraft(previous => updateField(previous || saved, key, value));
+  const archivedChange = id => (name, value) => setField('archive', list => list.map(book =>
     book.id === id ? updateField(book, name, value) : book));
 
-  const startNextBook = () => {
-    setDraft(startNextReadingCircleBook(draft));
+  useEffect(() => {
+    const controller = new AbortController();
+    setBusy(true);
     setFeedback(null);
-    titleRef.current?.focus();
-  };
+    readingRequest(token, 'reading-inbox', { operation: 'list' }, controller.signal)
+      .then(result => {
+        setSaved(result.page);
+        setEntries(result.entries);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setFeedback({ error: true, text: error.message });
+      })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [token, reload]);
 
-  const save = async (event) => {
-    event.preventDefault();
-    setSaving(true);
+  async function moderate(input) {
+    setBusy(true);
     setFeedback(null);
     try {
-      const cleanQuestions = book => ({ ...book, questions: book.questions.map(value => value.trim()).filter(Boolean) });
-      const response = await fetch('/api/settings?action=reading-circle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ ...cleanQuestions(draft), archive: draft.archive.map(cleanQuestions) })
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not save Reading Circle.');
-      setDraft(result.readingCircle);
-      onSave(result.readingCircle);
+      const { entry } = await readingRequest(token, 'reading-inbox', input);
+      const next = entry ? entries.map(item => item.id === entry.id ? entry : item)
+        : entries.filter(item => item.id !== input.id);
+      setEntries(next);
+      onSave(saved, publishedReadingCircle(saved, next));
+      setFeedback({ text: { approve: 'Approved and published.', reject: 'Rejected. This entry is private.',
+        edit: 'Entry updated.', delete: 'Submission deleted.' }[input.operation] });
+      return true;
+    } catch (error) {
+      setFeedback({ error: true, text: error.message });
+      return false;
+    } finally { setBusy(false); }
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const clean = book => ({ ...book, questions: book.questions.map(value => value.trim()).filter(Boolean) });
+      const result = await readingRequest(token, 'reading-circle', { ...clean(page), archive: page.archive.map(clean) });
+      setSaved(result.readingCircle);
+      setDraft(null);
+      onSave(result.readingCircle, publishedReadingCircle(result.readingCircle, entries));
       setFeedback({ text: 'Reading Circle updated.' });
     } catch (error) {
       setFeedback({ text: error.message, error: true });
-    } finally {
-      setSaving(false);
-    }
-  };
+    } finally { setBusy(false); }
+  }
 
+  const refresh = () => setReload(value => value + 1);
+  const inbox = ['rsvp', 'quotes', 'reflections'].includes(tab);
   return (
-    <>
+    <div className="reading-admin">
       <div className="admin-panel-header">
         <h2>Reading Circle</h2>
         <a className="btn btn-outline" href="/reading-circle" target="_blank" rel="noopener noreferrer">View page</a>
       </div>
-      <form onSubmit={save} onInvalid={event => {
-        const details = event.target.closest('details');
-        if (details) details.open = true;
-      }}>
-        <fieldset className="reading-circle-editor-form" disabled={saving}>
-          <section className="admin-box">
-            <h3 className="admin-box-title">Page and join buttons</h3>
-            <Fields definitions={heroFields} values={draft} id="reading-circle-page" onChange={setField} />
-          </section>
-
-          <section className="admin-box">
-            <h3 className="admin-box-title">Upcoming reading session</h3>
-            <p>Use Pakistan time. Leave the date blank until confirmed. RSVPs, quotes and reflections arrive in contact messages. Copy only approved entries into the book below.</p>
-            <Fields definitions={[
-              ['meetingTitle', 'Meeting title'], ['meetingAt', 'Start time (PKT)', 'datetime-local'],
-              ['meetingMinutes', 'Duration in minutes', 'number'],
-              ['meetingPlace', 'Location or meeting instructions']
-            ]} values={draft} id="reading-meeting" onChange={setField} />
-          </section>
-          <section className="admin-box">
-            <div className="reading-circle-editor-heading">
-              <h3 className="admin-box-title">Current book and session</h3>
-              <button type="button" className="btn btn-outline" disabled={!draft.bookTitle.trim()} onClick={startNextBook}>
-                Start next book
-              </button>
-            </div>
-            <p>Starting the next book moves the current book, recap, questions, photos, reflections and quotes to the shelf and clears the meeting. Save to publish both changes.</p>
-            <BookFields book={draft} id="reading-circle-current" titleRef={titleRef}
-              onChange={setField} openMediaLibrary={openMediaLibrary} />
-          </section>
-
-          <section className="admin-box">
-            <h3 className="admin-box-title">Book archive</h3>
-            <Fields definitions={archiveFields} values={draft} id="reading-circle-archive" onChange={setField} />
-            {draft.archive.map(book => (
-              <details className="reading-circle-editor-book" key={book.id}>
-                <summary>{book.bookTitle || 'Untitled book'}</summary>
-                <BookFields book={book} id={'reading-circle-archive-' + book.id}
-                  onChange={(name, value) => setArchivedField(book.id, name, value)}
-                  openMediaLibrary={openMediaLibrary} />
-                <div className="reading-circle-editor-actions">
-                  <button type="button" className="btn btn-outline" onClick={() => {
-                    setField('archive', previous => previous.filter(entry => entry.id !== book.id));
-                  }}>Remove from archive</button>
-                </div>
-              </details>
-            ))}
-          </section>
-
-          <section className="admin-box">
-            <h3 className="admin-box-title">Search and social preview</h3>
-            <p>Leave these fields blank to use the current book and its cover.</p>
-            <Fields definitions={seoFields} values={draft} id="reading-circle-seo"
-              onChange={setField} openMediaLibrary={openMediaLibrary} />
-          </section>
-
-          <button type="submit" className="btn btn-accent">{saving ? 'Saving…' : 'Save Reading Circle'}</button>
-        </fieldset>
-        {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-      </form>
-    </>
+      <nav className="rc-tabs" aria-label="Reading Circle management">
+        {Object.entries(tabs).map(([id, label]) => {
+          const count = entries.filter(item => item.kind === id && (id === 'rsvp' || item.status === 'pending')).length;
+          return <button key={id} aria-pressed={tab === id} onClick={() => { setFeedback(null); setTab(id); }}>
+            {label}{count > 0 && <span aria-label={id === 'rsvp' ? 'registrations' : 'pending'}>{count}</span>}
+          </button>;
+        })}
+      </nav>
+      {feedback && <p className="rc-feedback" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+      {!page ? busy ? <p>Loading Reading Circle…</p> : <button className="btn btn-outline" onClick={refresh}>Retry</button> :
+        <>
+          {dirty && <div className="rc-unsaved">
+            <strong>Unsaved page changes</strong>
+            <button className="btn btn-outline" disabled={busy} onClick={() => {
+              if (window.confirm('Discard all unsaved page changes?')) setDraft(null);
+            }}>Discard</button>
+            <button className="btn btn-primary" form="rc-settings" disabled={busy}>Save Reading Circle</button>
+          </div>}
+          {inbox && <ReadingInbox key={tab} kind={tab} entries={entries} page={saved} busy={busy} refresh={refresh} moderate={moderate} />}
+          <form id="rc-settings" onSubmit={save} onInvalid={event => {
+            const first = event.currentTarget.querySelector(':invalid:not(fieldset)');
+            if (first !== event.target) return;
+            const panel = first.closest('[data-tab]');
+            if (panel) setTab(panel.dataset.tab);
+            for (let node = first.parentElement; node; node = node.parentElement) {
+              if (node.tagName === 'DETAILS') node.open = true;
+            }
+            setFeedback({ error: true, text: 'Complete the highlighted field before saving.' });
+            requestAnimationFrame(() => first.focus());
+          }}>
+            <fieldset className="reading-circle-editor-form" disabled={busy}>
+              <div hidden={tab !== 'books'} data-tab="books">
+                <section className="admin-box">
+                  <div className="reading-circle-editor-heading">
+                    <h3 className="admin-box-title">Current book and session</h3>
+                    <button type="button" className="btn btn-outline" disabled={!page.bookTitle.trim()} onClick={() => {
+                      setDraft(startNextReadingCircleBook(page));
+                      titleRef.current?.focus();
+                    }}>Start next book</button>
+                  </div>
+                  <p>Starting the next book archives this book and its contributions, then clears the upcoming session. Save to publish.</p>
+                  <BookFields book={page} id="reading-circle-current" titleRef={titleRef} onChange={setField} openMediaLibrary={openMediaLibrary} />
+                </section>
+                <section className="admin-box">
+                  <div className="reading-circle-editor-heading">
+                    <h3 className="admin-box-title">Book archive ({page.archive.length})</h3>
+                    <button type="button" className="btn btn-outline" onClick={() => setField('archive', [emptyArchivedBook(), ...page.archive])}>Add past book</button>
+                  </div>
+                  {page.archive.map(book => (
+                    <details className="reading-circle-editor-book" key={book.id} ref={node => {
+                      if (node && !book.bookTitle) node.open = true;
+                    }}>
+                      <summary>{book.bookTitle || 'Untitled book'}</summary>
+                      <BookFields book={book} id={'archive-' + book.id} onChange={archivedChange(book.id)} openMediaLibrary={openMediaLibrary} />
+                      <button type="button" className="btn rc-delete" onClick={() => {
+                        if (window.confirm('Remove this book and its public content from the shelf?')) {
+                          setField('archive', page.archive.filter(item => item.id !== book.id));
+                        }
+                      }}>Remove from archive</button>
+                    </details>
+                  ))}
+                </section>
+              </div>
+              <section className="admin-box" hidden={tab !== 'sessions'} data-tab="sessions">
+                <h3 className="admin-box-title">Upcoming reading session</h3>
+                <p>Schedule the next meeting for {page.bookTitle}. Leave the date blank until confirmed. All times are in Pakistan time.</p>
+                <Fields definitions={[
+                  ['meetingTitle', 'Meeting title'], ['meetingAt', 'Start time (PKT)', 'datetime-local'],
+                  ['meetingMinutes', 'Duration in minutes', 'number'], ['meetingPlace', 'Location or meeting instructions']
+                ]} values={page} id="reading-meeting" onChange={setField} />
+                <button type="button" className="btn btn-outline" onClick={() => setDraft({ ...page,
+                  meetingAt: '', meetingTitle: '', meetingPlace: '', meetingMinutes: '60' })}>Clear session</button>
+              </section>
+              {['reflections', 'quotes'].map(kind => (
+                <section className="admin-box" key={kind} data-tab={kind} hidden={tab !== kind}>
+                  <h3 className="admin-box-title">Editor picks</h3>
+                  <p>Add or edit manually published entries here. Review reader submissions above.</p>
+                  {[page, ...page.archive].map(book => (
+                    <details className="reading-circle-editor-book" key={book.id || page.bookId}>
+                      <summary>{book.bookTitle} ({book[kind].length})</summary>
+                      <ManualEntries kind={kind} book={book} onChange={book.id ? archivedChange(book.id) : setField} />
+                    </details>
+                  ))}
+                </section>
+              ))}
+              <div data-tab="settings" hidden={tab !== 'settings'}>
+                <section className="admin-box">
+                  <h3 className="admin-box-title">Page and join buttons</h3>
+                  <Fields definitions={[...heroFields, ...archiveFields]} values={page} id="reading-circle-page" onChange={setField} />
+                </section>
+                <section className="admin-box">
+                  <h3 className="admin-box-title">Search and social preview</h3>
+                  <p>Leave these fields blank to use the current book and its cover.</p>
+                  <Fields definitions={seoFields} values={page} id="reading-circle-seo" onChange={setField} openMediaLibrary={openMediaLibrary} />
+                </section>
+              </div>
+              {dirty && tab !== 'rsvp' && <button type="submit" className="btn btn-primary">{busy ? 'Saving…' : 'Save changes'}</button>}
+            </fieldset>
+          </form>
+        </>}
+    </div>
   );
 }

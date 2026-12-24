@@ -15,12 +15,11 @@ function Submission({ kind, book, submitContact }) {
     const text = form.get('text')?.trim();
     const source = form.get('source')?.trim();
     if (!name || (!rsvp && !text) || (quote && !source)) return setStatus('invalid');
-    const details = rsvp ? [book.meetingTitle, book.meetingAt + ' PKT'] : [source, text];
     setStatus('sending');
     try {
       await submitContact({
         name, email: form.get('email').trim(),
-        message: ['Reading Circle · ' + labels[kind], book.bookTitle, ...details].filter(Boolean).join('\n')
+        reading: { kind, bookId: book.bookId, meetingAt: book.meetingAt, text, source }
       });
       setStatus('sent');
     } catch {

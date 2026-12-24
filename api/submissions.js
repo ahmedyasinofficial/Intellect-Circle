@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { newEntry, encodeEntry, prefix } from '../lib/reading-inbox.js';
+import { readingCircleContent } from '../lib/reading-circle.js';
 import { canAccess, getAuthenticatedUser, getServiceClient } from '../lib/_auth-middleware.js';
 import { isUpcomingSession, scheduledSessionTime, sessionDisplayDate } from '../lib/sessions.js';
 import nodemailer from 'nodemailer';
@@ -324,7 +327,18 @@ export default async function handler(req, res) {
       const contactMsg = req.body || {};
       const name = boundedText(contactMsg.name, 150);
       const email = validEmail(contactMsg.email);
-      const message = boundedText(contactMsg.message, 6000);
+      const id = randomUUID();
+      let message = boundedText(contactMsg.message, 6000);
+      if (message.startsWith(prefix)) return res.status(400).json({ error: 'Invalid message.' });
+      if (contactMsg.reading) {
+        const { data, error } = await supabase.from('site_settings').select('reading_circle_content').eq('id', 1).single();
+        if (error) throw error;
+        try {
+          message = encodeEntry(id, newEntry(contactMsg.reading, readingCircleContent(data.reading_circle_content), name));
+        } catch (e) {
+          return res.status(400).json({ error: e.message });
+        }
+      }
       if (!name || !email || message.length < 10) {
         return res.status(400).json({ error: 'Enter a valid name, email address, and message.' });
       }
@@ -339,6 +353,7 @@ export default async function handler(req, res) {
           'Prefer': 'return=representation'
         },
         body: JSON.stringify({
+          ...(contactMsg.reading && { id }),
           type: 'contact',
           name,
           email,
@@ -401,7 +416,8 @@ export default async function handler(req, res) {
     if (action === 'delete-submission') {
       const { id } = req.body || {};
       if (typeof id !== 'string' || !id) return res.status(400).json({ error: 'Missing submission ID.' });
-      const { error } = await supabase.from('submissions').delete().eq('id', id);
+      const { error } = await supabase.from('submissions').delete().eq('id', id)
+        .or('message.is.null,message.not.like.' + prefix + '*');
       if (error) throw error;
       return res.status(200).json({ success: true });
     }

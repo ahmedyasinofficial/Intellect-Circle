@@ -359,10 +359,9 @@ function App() {
             onLogin={handleAdminLogin}
             onLogout={handleAdminLogout}
             refreshData={setAdminData}
-            onReadingCircleChange={readingCircle => {
-              const update = previous => ({ ...(previous || data), readingCircle });
-              setData(update);
-              setAdminData(update);
+            onReadingCircleChange={(readingCircle, published) => {
+              setData(previous => ({ ...previous, readingCircle: published }));
+              setAdminData(previous => ({ ...(previous || data), readingCircle }));
             }}
             onFeaturedPosterChange={featuredPosterUrl => {
               const update = previous => ({ ...(previous || data), home: { ...(previous || data).home, featuredPosterUrl } });
