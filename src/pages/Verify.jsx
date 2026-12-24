@@ -56,14 +56,15 @@ function Verify({ certId, navigateTo }) {
 
   return (
     <div className="verify-page-container" style={{ padding: '60px 20px', minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--primary-light)' }}>
-      <div className="verify-box" style={{ maxWidth: '600px', width: '100%', padding: '40px', background: 'var(--white)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-md)', border: '1px solid var(--border-color)', textAlign: 'center' }}>
+      <div className="verify-box" style={{ maxWidth: '600px', width: '100%', padding: 'clamp(16px, 5vw, 40px)', background: 'var(--white)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-md)', border: '1px solid var(--border-color)', textAlign: 'center' }}>
         <h2 style={{ fontFamily: 'var(--font-serif)', color: 'var(--primary-dark)', marginBottom: '10px' }}>Certificate Verification</h2>
         <p style={{ color: 'var(--text-muted)', marginBottom: '30px' }}>Confirm the authenticity of certificates issued by Intellect Circle.</p>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px', marginBottom: '40px' }}>
           <input
             type="text"
-            placeholder="Enter Certificate ID (e.g. IC-2026-12345)"
+            aria-label="Certificate ID"
+            placeholder="e.g. IC-2026-12345"
             value={searchId}
             onChange={(e) => setSearchId(e.target.value)}
             style={{
@@ -72,7 +73,7 @@ function Verify({ certId, navigateTo }) {
               border: '1px solid var(--border-color)',
               borderRadius: 'var(--radius-sm)',
               fontSize: '1rem',
-              outline: 'none',
+              minWidth: 0,
               transition: 'border-color 0.2s'
             }}
           />

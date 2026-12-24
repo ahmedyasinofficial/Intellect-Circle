@@ -1,6 +1,8 @@
 import React from 'react';
 import { readingCircleContent } from '../../lib/reading-circle.js';
 import '../components/ReadingCircle.css';
+import Bookshelf from '../components/Bookshelf';
+import { ReadingMeeting, ReaderVoices } from '../components/ReadingActivities';
 
 const sessionDateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' });
 
@@ -33,50 +35,45 @@ function PhotoGallery({ photos }) {
   );
 }
 
-function BookArchive({ page }) {
+function ShelfDetails({ book }) {
   return (
-    <section className="section reading-circle-archive" aria-labelledby="reading-circle-archive">
-      <div className="container">
-        <h2 id="reading-circle-archive">{page.archiveTitle || 'Previous books'}</h2>
-        {page.archiveIntroduction && <p className="reading-circle-write-up">{page.archiveIntroduction}</p>}
-        <div className="reading-circle-archive-list">
-          {page.archive.map(book => (
-            <details className="reading-circle-archived-book" key={book.id}>
-              <summary>
-                {book.coverUrl && <img src={book.coverUrl} alt={book.coverAlt || ''} loading="lazy" decoding="async" />}
-                <span>
-                  <span className="reading-circle-archive-book-title">{book.bookTitle}</span>
-                  {book.bookAuthor && <span className="reading-circle-author">by {book.bookAuthor}</span>}
-                </span>
-                <span className="reading-circle-archive-arrow" aria-hidden="true">⌄</span>
-              </summary>
-              <div className="reading-circle-archive-details">
-                {book.bookDescription && <p className="reading-circle-write-up">{book.bookDescription}</p>}
-                <SessionRecap book={book} heading="h3" />
-                {book.questions.length > 0 && (
-                  <>
-                    <h3>{book.discussionTitle || 'Discussion questions'}</h3>
-                    <DiscussionQuestions questions={book.questions} />
-                  </>
-                )}
-                {book.gallery.length > 0 && (
-                  <>
-                    <h3>{book.galleryTitle || 'Reading Circle photos'}</h3>
-                    <PhotoGallery photos={book.gallery} />
-                  </>
-                )}
-                {book.publisherUrl && <a href={book.publisherUrl} target="_blank" rel="noopener noreferrer">About the book</a>}
-              </div>
-            </details>
-          ))}
-        </div>
-      </div>
-    </section>
+    <article className="reading-circle-archive-details">
+      <h2 id="shelf-book-title">{book.bookTitle}</h2>
+      {book.bookAuthor && <p>by {book.bookAuthor}</p>}
+      {book.bookDescription && <p className="reading-circle-write-up">{book.bookDescription}</p>}
+      <SessionRecap book={book} heading="h3" />
+      {book.questions.length > 0 && (
+        <>
+          <h3>{book.discussionTitle || 'Discussion questions'}</h3>
+          <DiscussionQuestions questions={book.questions} />
+        </>
+      )}
+      {book.gallery.length > 0 && (
+        <>
+          <h3>{book.galleryTitle || 'Reading Circle photos'}</h3>
+          <PhotoGallery photos={book.gallery} />
+        </>
+      )}
+      {book.publisherUrl && <a href={book.publisherUrl} target="_blank" rel="noopener noreferrer">About the book</a>}
+      <ReaderVoices book={book} />
+    </article>
   );
 }
 
-export default function ReadingCircle({ content, navigateTo }) {
+export default function ReadingCircle({ content, navigateTo, submitContact }) {
   const page = readingCircleContent(content);
+  const [failedCover, setFailedCover] = React.useState(null);
+  const showCover = page.coverUrl && page.coverUrl !== failedCover;
+  const membershipLink = page.membershipLabel && (
+    <a className="btn btn-accent membership-apply" href="/apply" onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigateTo('apply');
+    }}>
+      <span>{page.membershipLabel}</span>
+      <span aria-hidden="true">→</span>
+    </a>
+  );
 
   return (
     <div className="reading-circle">
@@ -86,22 +83,38 @@ export default function ReadingCircle({ content, navigateTo }) {
             <h1>{page.pageTitle}</h1>
             {page.introduction && <p>{page.introduction}</p>}
             <div className="reading-circle-actions">
+              {membershipLink}
               {page.joinUrl && (
-                <a className="btn btn-accent" href={page.joinUrl} target="_blank" rel="noopener noreferrer">
+                <a className={membershipLink ? 'btn btn-outline' : 'btn btn-accent'} href={page.joinUrl} target="_blank" rel="noopener noreferrer">
                   {page.joinLabel}
                 </a>
               )}
-              {page.bookLinkLabel && <a className="btn btn-outline" href="#featured-book">{page.bookLinkLabel}</a>}
+              {page.bookLinkLabel && (
+                <a className="reading-book-link" href="#featured-book" onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  const book = document.getElementById('featured-book');
+                  book.focus({ preventScroll: true });
+                  book.scrollIntoView();
+                }}>
+                  {page.bookLinkLabel} <span aria-hidden="true">↓</span>
+                </a>
+              )}
             </div>
           </div>
         </div>
       </section>
 
-      <section className="section container" id="featured-book" aria-labelledby="reading-circle-book">
-        <div className={`reading-circle-selection${page.coverUrl ? ' has-cover' : ''}`}>
-          {page.coverUrl && (
+      <Bookshelf page={page}>{book => <ShelfDetails book={book} />}</Bookshelf>
+      <div className="container">
+        <ReadingMeeting key={page.meetingAt} book={page} submitContact={submitContact} />
+      </div>
+
+      <section className="section container" id="featured-book" tabIndex={-1} aria-labelledby="reading-circle-book">
+        <div className={`reading-circle-selection${showCover ? ' has-cover' : ''}`}>
+          {showCover && (
             <div className="reading-circle-cover">
-              <img src={page.coverUrl} alt={page.coverAlt || `Cover of ${page.bookTitle}`} width="320" height="464" decoding="async" />
+              <img src={page.coverUrl} alt={page.coverAlt || `Cover of ${page.bookTitle}`} width="320" height="464" decoding="async" onError={() => setFailedCover(page.coverUrl)} />
             </div>
           )}
           <div className="reading-circle-book">
@@ -133,16 +146,15 @@ export default function ReadingCircle({ content, navigateTo }) {
         </section>
       )}
 
-      {page.archive.length > 0 && <BookArchive page={page} />}
+      <div className="container rc-community">
+        <ReaderVoices key={page.bookTitle} book={page} submitContact={submitContact} />
+      </div>
 
       {page.membershipLabel && (
         <section className="section reading-circle-membership">
           <div className="container">
-            <a className="btn btn-outline" href="/apply" onClick={event => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              navigateTo('apply');
-            }}>{page.membershipLabel}</a>
+            <h2>Take the next step with Intellect Circle</h2>
+            {membershipLink}
           </div>
         </section>
       )}

@@ -37,7 +37,7 @@ function Header({ currentPage, navigateTo }) {
         </a>
 
         <nav>
-          <ul className={`nav-menu ${isMobileMenuOpen ? 'open' : ''}`}>
+          <ul id="site-navigation" className={`nav-menu ${isMobileMenuOpen ? 'open' : ''}`}>
             <li>
               <a
                 href="/"
@@ -134,6 +134,8 @@ function Header({ currentPage, navigateTo }) {
             onClick={toggleMobileMenu}
             className={`mobile-toggle ${isMobileMenuOpen ? 'open' : ''}`}
             aria-label="Toggle navigation menu"
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="site-navigation"
           >
             <span></span>
             <span></span>

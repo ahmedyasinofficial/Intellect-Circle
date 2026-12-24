@@ -137,7 +137,7 @@ function Team({ data, submitContact }) {
   return (
     <div className="team-page">
       {/* 1. Page Header */}
-      <section className="section" style={{ backgroundColor: 'var(--white)', borderBottom: '1px solid var(--border-color)', padding: '60px 0' }}>
+      <section className="section" style={{ backgroundColor: 'var(--white)', borderBottom: '1px solid var(--border-color)', padding: 'clamp(28px, 6vw, 60px) 0' }}>
         <div className="container">
           <div className="section-header" style={{ marginBottom: 0 }}>
             <h2>Hierarchy</h2>

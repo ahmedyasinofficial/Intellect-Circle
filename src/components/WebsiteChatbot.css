@@ -40,6 +40,7 @@
   width: 360px;
   max-width: calc(100vw - 32px);
   max-height: 80vh;
+  max-height: min(80dvh, calc(100dvh - var(--header-height) - 108px));
   display: flex;
   flex-direction: column;
   background: var(--white);
@@ -360,7 +361,7 @@
     left: 16px;
     width: auto;
     max-width: 100%;
-    max-height: calc(100dvh - 100px);
+    max-height: calc(100dvh - var(--header-height) - 96px);
   }
 
   .wc-textarea {

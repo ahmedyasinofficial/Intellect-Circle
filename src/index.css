@@ -374,8 +374,8 @@ img {
   background: none;
   border: none;
   cursor: pointer;
-  width: 30px;
-  height: 20px;
+  width: 44px;
+  height: 44px;
   position: relative;
   z-index: 1001;
 }
@@ -384,21 +384,21 @@ img {
   display: block;
   position: absolute;
   height: 2px;
-  width: 100%;
+  width: 26px;
   background: var(--primary-color);
   border-radius: 9px;
   opacity: 1;
-  left: 0;
+  left: 9px;
   transform: rotate(0deg);
   transition: .25s ease-in-out;
 }
 
-.mobile-toggle span:nth-child(1) { top: 0px; }
-.mobile-toggle span:nth-child(2) { top: 9px; }
-.mobile-toggle span:nth-child(3) { top: 18px; }
+.mobile-toggle span:nth-child(1) { top: 13px; }
+.mobile-toggle span:nth-child(2) { top: 21px; }
+.mobile-toggle span:nth-child(3) { top: 29px; }
 
 .mobile-toggle.open span:nth-child(1) {
-  top: 9px;
+  top: 21px;
   transform: rotate(135deg);
 }
 .mobile-toggle.open span:nth-child(2) {
@@ -406,7 +406,7 @@ img {
   left: -60px;
 }
 .mobile-toggle.open span:nth-child(3) {
-  top: 9px;
+  top: 21px;
   transform: rotate(-135deg);
 }
 
@@ -2669,31 +2669,40 @@ img {
     text-align: center;
   }
   
-  /* Navigation */
+}
+
+/* Switch before the desktop links start wrapping. */
+@media (max-width: 1140px) {
+  .header-wrapper {
+    z-index: 1001;
+  }
   .mobile-toggle {
     display: block;
   }
   .nav-menu {
+    display: none;
     position: fixed;
     top: var(--header-height);
-    left: -100%;
+    left: 0;
     width: 100%;
     height: calc(100vh - var(--header-height));
-    background-color: rgba(255, 255, 255, 0.65);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border-top: 1px solid rgba(255, 255, 255, 0.3);
+    height: calc(100dvh - var(--header-height));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--white);
     flex-direction: column;
-    padding: 40px 20px;
-    gap: 25px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
-    transition: var(--transition-smooth);
-    z-index: 999;
+    padding: 16px 20px calc(24px + env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+  .nav-menu li {
+    width: min(100%, 360px);
+    flex: none;
   }
   .nav-menu.open {
-    left: 0;
+    display: flex;
   }
   .nav-link {
+    display: block;
     font-size: 1.1rem;
     width: 100%;
     text-align: center;
@@ -3648,10 +3657,13 @@ img, video, iframe {
 }
 
 /* Fluid Typography overrides for base elements */
-h1 { font-size: clamp(2.2rem, 5vw, 4rem) !important; }
-h2 { font-size: clamp(1.8rem, 4vw, 2.5rem) !important; }
-h3 { font-size: clamp(1.4rem, 3vw, 2rem) !important; }
-h4 { font-size: clamp(1.2rem, 2.5vw, 1.5rem) !important; }
+@media (min-width: 769px) {
+  h1:not(.assistant-header-title) { font-size: clamp(2.2rem, 5vw, 4rem) !important; }
+  h2 { font-size: clamp(1.8rem, 4vw, 2.5rem) !important; }
+  h3 { font-size: clamp(1.4rem, 3vw, 2rem) !important; }
+  h4 { font-size: clamp(1.2rem, 2.5vw, 1.5rem) !important; }
+}
+
 p, li, a, span { font-size: clamp(0.9rem, 1.5vw, 1rem); }
 
 /* --- 1920px+ (Ultrawide / 4K) --- */
@@ -3708,6 +3720,7 @@ p, li, a, span { font-size: clamp(0.9rem, 1.5vw, 1rem); }
 /* --- 768px (Tablet) --- */
 @media (max-width: 768px) {
   .hero-grid {
+    gap: 12px;
     grid-template-columns: 1fr !important;
     text-align: center;
   }
@@ -3717,7 +3730,7 @@ p, li, a, span { font-size: clamp(0.9rem, 1.5vw, 1rem); }
   }
   .hero-image-container {
     order: 1;
-    margin-bottom: 2rem;
+    margin-bottom: 0;
   }
   .hero-image-frame {
     padding: 20px;
@@ -3768,12 +3781,6 @@ p, li, a, span { font-size: clamp(0.9rem, 1.5vw, 1rem); }
     display: inline-flex;
     align-self: flex-start;
     margin-top: 12px;
-  }
-  .nav-menu {
-    display: none; /* Hide desktop nav by default on mobile */
-  }
-  .nav-menu.open {
-    display: flex; /* Show when open */
   }
 }
 
@@ -5570,7 +5577,8 @@ p, li, a, span { font-size: clamp(0.9rem, 1.5vw, 1rem); }
   /* Login card */
   .admin-login-card {
     padding: 30px 20px;
-    margin: 0 12px;
+    width: calc(100% - 24px);
+    margin-inline: auto;
   }
 
   .admin-login-card h2 {
@@ -6022,6 +6030,38 @@ object {
    ══════════════════════════════ */
 @media (max-width: 768px) {
 
+  .main-content-area {
+    overflow-wrap: anywhere;
+  }
+
+  .main-content-area :is(input, textarea, select):not([type="checkbox"], [type="radio"]) {
+    font-size: 16px;
+    max-width: 100%;
+  }
+
+  .blog-rich-content :is(pre, table) {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .verify-box form {
+    flex-direction: column;
+    margin-bottom: 1rem;
+  }
+
+  .verify-box form input {
+    min-height: 48px;
+  }
+
+  .assistant-header-bar .assistant-header-title {
+    flex-wrap: wrap;
+  }
+
+  .assistant-header-badge {
+    white-space: nowrap;
+  }
+
   /* ── Header ── */
   :root {
     --header-height: 64px;
@@ -6037,7 +6077,8 @@ object {
 
   /* ── Hero ── */
   .hero {
-    padding-top: calc(var(--header-height) + 20px);
+    padding-top: 12px;
+    --hero-logo-width: clamp(110px, 20svh, 180px);
     padding-bottom: 40px;
   }
 
@@ -6268,6 +6309,24 @@ object {
    ══════════════════════════════ */
 @media (max-width: 480px) {
 
+  .assistant-header-badge {
+    display: none;
+  }
+
+  .contact-item-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .contact-item {
+    gap: 8px;
+  }
+
+  .hero-badge {
+    font-size: 0.72rem;
+    letter-spacing: 1px;
+  }
+
   /* Typography scale-down */
   .section-header h2 {
     font-size: clamp(1.5rem, 6vw, 1.9rem);
@@ -6283,7 +6342,8 @@ object {
   }
 
   .container {
-    padding: 0 14px;
+    width: 100%;
+    padding-inline: 14px;
   }
 
   /* ── Hero ── */
@@ -6448,7 +6508,7 @@ object {
 
   .container {
     width: 100%;
-    padding: 0 12px;
+    padding-inline: 12px;
   }
 
   .hero-content h1 {
@@ -6504,12 +6564,12 @@ object {
 @media (max-width: 320px) {
 
   .logo-img {
-    height: 44px !important;
+    height: 58px !important;
   }
 
   .btn {
     padding: 10px 12px !important;
-    font-size: 0.82rem !important;
+    font-size: 0.875rem !important;
   }
 
   .hero-content h1 {
@@ -6521,7 +6581,7 @@ object {
   }
 
   .container {
-    padding: 0 10px;
+    padding-inline: 10px;
   }
 
   .modal-content {
@@ -6536,7 +6596,7 @@ object {
 
   .hero {
     min-height: auto;
-    padding-top: calc(var(--header-height) + 16px);
+    padding-top: 16px;
     padding-bottom: 32px;
   }
 

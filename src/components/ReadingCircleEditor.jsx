@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
-  maxReadingCircleImages, readingCircleContent, readingCircleLimits, startNextReadingCircleBook
+  contributionLimits, maxReadingCircleImages, readingCircleContent, readingCircleLimits, startNextReadingCircleBook
 } from '../../lib/reading-circle.js';
 
 const heroFields = [
@@ -13,7 +13,7 @@ const bookFields = [
   ['bookDescription', 'Book introduction', 'textarea'],
   ['coverUrl', 'Book cover image', 'image'], ['coverAlt', 'Cover description'],
   ['publisherUrl', 'Book or publisher link', 'url'],
-  ['sessionTitle', 'Session heading'], ['sessionDate', 'Session date', 'date'],
+  ['sessionTitle', 'Session heading'], ['sessionDate', 'Recap date', 'date'],
   ['sessionWriteUp', 'Session write-up', 'textarea'], ['discussionTitle', 'Discussion heading']
 ];
 const archiveFields = [['archiveTitle', 'Archive heading'], ['archiveIntroduction', 'Archive introduction', 'textarea']];
@@ -60,6 +60,31 @@ function BookFields({ book, id, onChange, openMediaLibrary, titleRef }) {
         <textarea id={id + '-questions'} className="form-input" rows={5} value={book.questions.join('\n')}
           onChange={event => onChange('questions', event.target.value.split('\n'))} />
       </div>
+      {Object.entries(contributionLimits).map(([key, limit]) => (
+        <fieldset className="form-group" key={key}>
+          <legend>{key === 'quotes' ? 'Quote wall' : 'Reader reflections'}</legend>
+          {book[key].map((entry, index) => {
+            const change = patch => onChange(key, list => list.map((item, i) => i === index ? { ...item, ...patch } : item));
+            return (
+              <div className="form-group" key={index}>
+                <label className="form-label">{key === 'quotes' ? 'Quote author / source' : 'Reader display name'}
+                  <input className="form-input" value={entry.name} required maxLength={100}
+                    onChange={e => change({ name: e.target.value })} />
+                </label>
+                <label className="form-label">{key === 'quotes' ? 'Passage' : 'Reflection'}
+                  <textarea className="form-input" rows={3} value={entry.text} required maxLength={limit}
+                    onChange={e => change({ text: e.target.value })} />
+                </label>
+                <button type="button" className="btn btn-outline" onClick={() => onChange(key, book[key].filter((_, i) => i !== index))}>Remove entry</button>
+              </div>
+            );
+          })}
+          <button type="button" className="btn btn-outline" disabled={book[key].length >= 40}
+            onClick={() => onChange(key, [...book[key], { name: '', text: '' }])}>
+            {key === 'quotes' ? 'Add quote' : 'Add reflection'}
+          </button>
+        </fieldset>
+      ))}
       <Fields definitions={[[ 'galleryTitle', 'Gallery heading' ]]} id={id} values={book} onChange={onChange} />
       {book.gallery.map((photo, index) => {
         const photoId = id + '-photo-' + index;
@@ -146,13 +171,22 @@ export default function ReadingCircleEditor({ content, token, openMediaLibrary, 
           </section>
 
           <section className="admin-box">
+            <h3 className="admin-box-title">Upcoming reading session</h3>
+            <p>Use Pakistan time. Leave the date blank until confirmed. RSVPs, quotes and reflections arrive in contact messages. Copy only approved entries into the book below.</p>
+            <Fields definitions={[
+              ['meetingTitle', 'Meeting title'], ['meetingAt', 'Start time (PKT)', 'datetime-local'],
+              ['meetingMinutes', 'Duration in minutes', 'number'],
+              ['meetingPlace', 'Location or meeting instructions']
+            ]} values={draft} id="reading-meeting" onChange={setField} />
+          </section>
+          <section className="admin-box">
             <div className="reading-circle-editor-heading">
               <h3 className="admin-box-title">Current book and session</h3>
               <button type="button" className="btn btn-outline" disabled={!draft.bookTitle.trim()} onClick={startNextBook}>
                 Start next book
               </button>
             </div>
-            <p>Starting the next book moves the current book, recap, questions, and photos into the archive. Save to publish both changes.</p>
+            <p>Starting the next book moves the current book, recap, questions, photos, reflections and quotes to the shelf and clears the meeting. Save to publish both changes.</p>
             <BookFields book={draft} id="reading-circle-current" titleRef={titleRef}
               onChange={setField} openMediaLibrary={openMediaLibrary} />
           </section>

@@ -191,7 +191,7 @@ function Apply({ data, submitApplication }) {
   };
 
   return (
-    <div className="apply-page" style={{ background: 'radial-gradient(circle at 10% 20%, rgba(201, 168, 76, 0.05) 0%, rgba(250, 250, 250, 1) 90%)', minHeight: 'calc(100vh - var(--header-height))', display: 'flex', alignItems: 'center', padding: '60px 0' }}>
+    <div className="apply-page" style={{ background: 'radial-gradient(circle at 10% 20%, rgba(201, 168, 76, 0.05) 0%, rgba(250, 250, 250, 1) 90%)', minHeight: 'calc(100vh - var(--header-height))', display: 'flex', alignItems: 'center', padding: 'clamp(28px, 6vw, 60px) 0' }}>
       <div className="container" style={{ width: '100%' }}>
         {!isSuccess && (
           <div style={{ textAlign: 'center', marginBottom: '40px' }}>
@@ -378,7 +378,7 @@ function Apply({ data, submitApplication }) {
                     {errors.mobileNumber && <div className="form-error">{errors.mobileNumber}</div>}
                   </div>
 
-                  <div className="form-group" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                  <div className="form-group" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 145px), 1fr))', gap: '20px' }}>
                     <div>
                       <label htmlFor="age" className="form-label">Age *</label>
                       <input

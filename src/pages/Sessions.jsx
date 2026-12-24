@@ -54,7 +54,7 @@ function Sessions({ data, navigateTo }) {
   return (
     <div className="sessions-page">
       {/* 1. Header Hero */}
-      <section className="section" style={{ backgroundColor: 'var(--white)', borderBottom: '1px solid var(--border-color)', padding: '60px 0' }}>
+      <section className="section" style={{ backgroundColor: 'var(--white)', borderBottom: '1px solid var(--border-color)', padding: 'clamp(28px, 6vw, 60px) 0' }}>
         <div className="container">
           <div className="section-header" style={{ marginBottom: 0 }}>
             <h2>Sessions & Archives</h2>
@@ -305,7 +305,7 @@ function Sessions({ data, navigateTo }) {
 
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
             gap: '30px',
             marginTop: '40px'
           }}>

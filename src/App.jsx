@@ -340,7 +340,7 @@ function App() {
       case 'sessions':
         return <Sessions data={data} navigateTo={navigateTo} />;
       case 'reading-circle':
-        return <ReadingCircle content={data.readingCircle} navigateTo={navigateTo} />;
+        return <ReadingCircle submitContact={submitContact} content={data.readingCircle} navigateTo={navigateTo} />;
       case 'team':
         return <Team data={data} submitContact={submitContact} />;
       case 'apply':
@@ -389,7 +389,7 @@ function App() {
         <Suspense fallback={<div className="container section" role="status">Loading…</div>}>{renderPage()}</Suspense>
       </main>
       {currentPage !== 'admin' && <Footer data={data} navigateTo={navigateTo} />}
-      {currentPage !== 'admin' && <WebsiteChatbot />}
+      {currentPage !== 'admin' && currentPage !== 'assistant' && <WebsiteChatbot />}
     </div>
   )
 }

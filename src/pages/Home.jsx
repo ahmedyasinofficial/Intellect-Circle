@@ -288,7 +288,7 @@ function Home({ data, navigateTo }) {
                 style={{
                   ...tiltStyle,
                   width: '100%',
-                  maxWidth: '460px',
+                  maxWidth: 'var(--hero-logo-width, 460px)',
                   height: 'auto',
                   objectFit: 'contain',
                   transformStyle: 'preserve-3d'
