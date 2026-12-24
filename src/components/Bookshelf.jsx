@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import './Bookshelf.css';
 
 function Binding({ book, current }) {
-  const [failed, setFailed] = useState('');
+  const [loadedCover, setLoadedCover] = useState('');
   return (
     <span className="shelf-binding" aria-hidden="true">
       <span className="shelf-pages" />
@@ -11,9 +11,10 @@ function Binding({ book, current }) {
       <span className="shelf-leaf" />
       <span className="shelf-leaf second" />
       <span className="shelf-jacket">
-        {book.coverUrl && failed !== book.coverUrl
-          ? <img src={book.coverUrl} onError={() => setFailed(book.coverUrl)} alt="" />
-          : <span className="shelf-lettering">
+        {book.coverUrl && <img src={book.coverUrl} alt=""
+          style={{ visibility: loadedCover === book.coverUrl ? 'visible' : 'hidden' }}
+          onLoad={() => setLoadedCover(book.coverUrl)} onError={() => setLoadedCover('')} />}
+        {(!book.coverUrl || loadedCover !== book.coverUrl) && <span className="shelf-lettering">
               <svg viewBox="0 0 80 44" fill="none" stroke="currentColor">
                 <path d="M12 38H68M20 38a20 20 0 0 1 40 0M29 38a11 11 0 0 1 22 0" />
                 {Array.from({ length: 15 }, (_, i) => <path key={i} d="M40 14V6" transform={`rotate(${i * 12 - 84} 40 38)`} />)}
@@ -68,6 +69,8 @@ export default function Bookshelf({ page, children }) {
   }
 
   function measure() {
+    // A queued resize may arrive after navigation unmounts the shelf.
+    if (!shelf.current) return;
     const { scrollLeft, scrollWidth, clientWidth } = shelf.current;
     setEdges({ start: scrollLeft < 2, end: scrollLeft + clientWidth >= scrollWidth - 2 });
   }
